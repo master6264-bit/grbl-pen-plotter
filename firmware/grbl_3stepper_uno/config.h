@@ -52,6 +52,11 @@
 #define LCD_ROWS 2
 // Common I2C backpack addresses: 0x27 (PCF8574) or 0x3F (PCF8574A).
 // Set LCD_I2C_AUTO_DETECT to 1 to probe 0x27 then 0x3F at startup.
+// Set LCD_I2C_ENABLED to 1 ONLY after a 16x2 I2C LCD with pull-ups is wired to A4/A5.
+// When 0, Wire.endTransmission() is skipped at startup so floating SDA/SCL cannot hang boot.
+#ifndef LCD_I2C_ENABLED
+#define LCD_I2C_ENABLED 0
+#endif
 #define LCD_I2C_AUTO_DETECT 1
 #define LCD_I2C_PRIMARY_ADDR 0x27
 #define LCD_I2C_SECONDARY_ADDR 0x3F

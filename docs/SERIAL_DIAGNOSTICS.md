@@ -5,19 +5,29 @@
 **Baud Rate:** `115200` (8N1)  
 **Safety Lock:** `MOTORS_POWERED_ENABLED = 0`
 
-## 1. Commands Tested (Non-Motion Only)
-- Startup banner wait (2.5 s after explicit `TIOCM_DTR` low→high reset pulse)
-- `M115\n`, `?\n`, `$$\n`, `$\n`, `M114\n`, `G99\n`
-- No `G0`/`G1`/`G2`/`G3` or motion commands were sent.
+## 1. Root Cause (Proven)
+1. **Minimal serial sanity sketch** (no `Wire`, no `LiquidCrystal_I2C`): booted immediately and emitted `SANITY_READY_115200\r\nBEAT\r\n`, echoing `PING\nOK\r\n`. This proved the Uno hardware, USB cable, `/dev/cu.usbmodem1201`, 115200 baud, and DTR reset work properly.
+2. **Instrumented production firmware**: emitted `DBG:1_serial_ok` and `DBG:2_wire_ok`, then **hung inside `g_controller.begin()`** on `I2CLcdBackend::probe()` → `Wire.endTransmission()` because **no I2C LCD with pull-up resistors is physically wired to `A4`/`A5`**.
+3. **Fix:** Added `#define LCD_I2C_ENABLED 0` in `firmware/grbl_3stepper_uno/config.h`. When `0`, `Wire.begin()` and `Wire.endTransmission()` are skipped so floating SDA/SCL cannot hang boot. Set to `1` once the 16×2 I2C LCD is physically connected.
 
-## 2. Observed Results
-- `arduino-cli upload` succeeds consistently on `/dev/cu.usbmodem1201`.
-- `lsof /dev/cu.usbmodem1201` confirmed no conflicting process holds the port.
-- Both `arduino-cli monitor` and raw Python `termios` (115200 8N1, explicit DTR reset) returned **`0` bytes** (`b''`).
+## 2. Live Safe Serial Verification (Actual Arduino Uno R3)
+No motion commands (`G0`/`G1`/`G2`/`G3`) were sent.
 
-## 3. Mitigations Applied
-1. **AVR SRAM Hardening:** Moved format strings in `gcode_controller.cpp` to Flash (`PROGMEM` / `snprintf_P` / `PSTR`), sized `MOTION_QUEUE_SIZE` to `4`, and `SERIAL_LINE_BUF_SIZE` to `80`. Reduced static SRAM from **1,637 B (79%, 411 B free)** to **1,417 B (69%, 631 B free)** — eliminating the Arduino low-memory warning.
-2. **I2C Timeout Guard:** Added `Wire.setWireTimeout(3000, true)` in `grbl_3stepper_uno.ino` so absent I2C LCD hardware cannot hang `Wire.endTransmission()`.
+| Command | Live Response from `/dev/cu.usbmodem1201` |
+|---|---|
+| *(startup)* | `Grbl 1.1h-3stepper ['$' for help]` |
+| `M115` | `FIRMWARE_NAME:Grbl3Stepper VERSION:1.1h-3stepper` / `ok` |
+| `?` | `<Idle\|MPos:?,?,?\|FS:500,0>` |
+| `$$` | `$100=?` … `$132=?` / `ok` |
+| `$` | `[HLP:$$ $? $X G0 G1 G4 G21 G90 G91 G92 M2 M17 M18 M84 M114 M115 M117 M300]` / `ok` |
+| `M114` | `<Idle\|MPos:?,?,?\|FS:500,0>` / `ok` |
+| `G99` | `error:20` |
 
-## 4. Recommended Next Hardware Check
-- Flash a minimal `Serial.println("OK")` sanity sketch (without `Wire`) or test in Arduino IDE Serial Monitor at `115200` baud to isolate USB-serial bridge behavior vs. `Wire` initialization when SDA/SCL (`A4`/`A5`) are floating without pull-ups.
+> [!NOTE]
+> **Follow-up AVR finding:** Default AVR-libc `snprintf_P` omits float `%f` formatting, so `MPos` and `$$` values print `?`. Replacing `%.3f`/`%.1f` with `dtostrf()` is the next quick improvement before physical commissioning.
+
+## 3. Final Uploaded Artifact
+- **File:** `firmware/grbl_3stepper_uno/build/grbl_3stepper_uno.ino.hex`
+- **SHA-256:** `5cda57599d138134831c0661254740cbb3d269bc13e9e2997010645db7643395`
+- **Flash:** `18,644` / `32,256` bytes (**57%**)
+- **SRAM:** `1,417` / `2,048` bytes (**69%**, `631` bytes free — no warning)

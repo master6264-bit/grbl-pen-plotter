@@ -39,8 +39,20 @@ public:
     I2CLcdBackend() : _lcd(nullptr), _initialized(false) {}
 
     bool probe(uint8_t address) override {
+#if !LCD_I2C_ENABLED
+        (void)address;
+        return false;
+#else
         Wire.beginTransmission(address);
-        return (Wire.endTransmission() == 0);
+        uint8_t err = Wire.endTransmission();
+#if defined(WIRE_HAS_TIMEOUT)
+        if (Wire.getWireTimeoutFlag()) {
+            Wire.clearWireTimeoutFlag();
+            return false;
+        }
+#endif
+        return (err == 0);
+#endif
     }
 
     bool init(uint8_t address) override {
@@ -75,9 +87,11 @@ static GCodeController g_controller(g_motion, g_display, g_buzzer, g_serialOut);
 
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
+#if LCD_I2C_ENABLED
     Wire.begin();
 #if defined(WIRE_HAS_TIMEOUT)
     Wire.setWireTimeout(3000 /* us */, true /* reset_on_timeout */);
+#endif
 #endif
     g_controller.begin(millis());
 }
