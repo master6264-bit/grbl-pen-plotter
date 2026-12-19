@@ -6,9 +6,17 @@
 
 #ifdef ARDUINO
 #include <avr/pgmspace.h>
+#include <stdlib.h>
+static void formatFloat(char* out, size_t outSize, float val, uint8_t prec) {
+    (void)outSize;
+    dtostrf((double)val, 1, prec, out);
+}
 #else
 #define PSTR(s) (s)
 #define snprintf_P snprintf
+static void formatFloat(char* out, size_t outSize, float val, uint8_t prec) {
+    snprintf(out, outSize, "%.*f", (int)prec, (double)val);
+}
 #endif
 
 GCodeController::GCodeController(MotionController& motion, DisplayManager& display, BuzzerManager& buzzer, SerialOutput& out)
@@ -88,24 +96,39 @@ void GCodeController::reportStatus() {
         default:          stateStr = "Idle";  break;
     }
 
+    char sx[14], sy[14], sz[14];
+    formatFloat(sx, sizeof(sx), x, 3);
+    formatFloat(sy, sizeof(sy), y, 3);
+    formatFloat(sz, sizeof(sz), z, 3);
+
     char msg[80];
-    snprintf_P(msg, sizeof(msg), PSTR("<%s|MPos:%.3f,%.3f,%.3f|FS:%d,0>"),
-             stateStr, (double)x, (double)y, (double)z, (int)_feedRateMmMin);
+    snprintf_P(msg, sizeof(msg), PSTR("<%s|MPos:%s,%s,%s|FS:%d,0>"),
+               stateStr, sx, sy, sz, (int)_feedRateMmMin);
     _out.println(msg);
 }
 
 void GCodeController::reportSettings() {
     char msg[48];
+    char valBuf[16];
     const MotionSettings& s = _motion.settings();
-    snprintf_P(msg, sizeof(msg), PSTR("$100=%.3f"), (double)s.stepsPerMm[0]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$101=%.3f"), (double)s.stepsPerMm[1]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$102=%.3f"), (double)s.stepsPerMm[2]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$110=%.1f"), (double)s.maxRateMmMin[0]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$111=%.1f"), (double)s.maxRateMmMin[1]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$112=%.1f"), (double)s.maxRateMmMin[2]); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$130=%.1f"), (double)s.maxTravelX); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$131=%.1f"), (double)s.maxTravelY); _out.println(msg);
-    snprintf_P(msg, sizeof(msg), PSTR("$132=%.1f"), (double)s.maxTravelZ); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.stepsPerMm[0], 3);
+    snprintf_P(msg, sizeof(msg), PSTR("$100=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.stepsPerMm[1], 3);
+    snprintf_P(msg, sizeof(msg), PSTR("$101=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.stepsPerMm[2], 3);
+    snprintf_P(msg, sizeof(msg), PSTR("$102=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxRateMmMin[0], 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$110=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxRateMmMin[1], 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$111=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxRateMmMin[2], 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$112=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxTravelX, 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$130=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxTravelY, 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$131=%s"), valBuf); _out.println(msg);
+    formatFloat(valBuf, sizeof(valBuf), s.maxTravelZ, 1);
+    snprintf_P(msg, sizeof(msg), PSTR("$132=%s"), valBuf); _out.println(msg);
 }
 
 void GCodeController::handleChar(char c, uint32_t nowMs) {
