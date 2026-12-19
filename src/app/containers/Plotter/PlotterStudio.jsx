@@ -14,7 +14,7 @@ import { CommandHistory } from 'app/plotter/drawing/CommandHistory';
 import { importSvgString } from 'app/plotter/importers/SvgImporter';
 import { traceRasterImageData } from 'app/plotter/importers/RasterTracer';
 import { generateGCode } from 'app/plotter/gcode/GCodeGenerator';
-import { parseGCodeForPreview } from 'app/plotter/gcode/GCodeParser';
+import { parseGCodeForPreview, validateGCode } from 'app/plotter/gcode/GCodeParser';
 import { getPenDownGCode, getPenUpGCode, getProfileById } from 'app/plotter/profiles/ControllerProfile';
 import {
   deserializeProject,
@@ -59,6 +59,7 @@ export default class PlotterStudio extends PureComponent {
     selectedIds: [],
     cursorMm: { x: 0, y: 0 },
     gcodeResult: null,
+    gcodeValidation: null,
     previewData: null,
     recentProjects: getRecentProjects(),
 
@@ -67,6 +68,7 @@ export default class PlotterStudio extends PureComponent {
     selectedPort: 'sim://grbl-pen-plotter',
     baudRate: 115200,
     isConnected: false,
+    workflowState: 'idle', // 'idle' | 'running' | 'paused'
     activeState: 'Disconnected',
     machinePos: { x: 0, y: 0, z: 5 },
     workPos: { x: 0, y: 0, z: 5 },
@@ -75,6 +77,15 @@ export default class PlotterStudio extends PureComponent {
   };
 
   controllerEvents = {
+    'connect': () => {
+      controller.listPorts();
+    },
+    'startup': () => {
+      controller.listPorts();
+    },
+    'workflow:state': (workflowState) => {
+      this.setState({ workflowState: workflowState || 'idle' });
+    },
     'serialport:list': (ports) => {
       const list = Array.isArray(ports) ? ports : [];
       this.setState((prev) => {
@@ -349,8 +360,23 @@ export default class PlotterStudio extends PureComponent {
   handleGenerateGCode = () => {
     const result = generateGCode(this.state.doc);
     const preview = parseGCodeForPreview(result.gcode, this.state.doc.profileId);
-    this.setState({ gcodeResult: result, previewData: preview, mode: 'preview' });
+    const gcodeValidation = validateGCode(result.gcode);
+    this.setState({ gcodeResult: result, gcodeValidation, previewData: preview, mode: 'preview' });
     return result;
+  };
+
+  handleOpenRecent = (name) => {
+    if (!name) return;
+    const entry = this.state.recentProjects.find((r) => r.name === name);
+    if (!entry || !entry.snapshot) return;
+    try {
+      const loaded = deserializeProject(entry.snapshot);
+      this.history.reset(loaded);
+      saveAutosave(loaded);
+      this.setState({ doc: loaded, selectedIds: [], gcodeResult: null, gcodeValidation: null, previewData: null });
+    } catch (err) {
+      this.appendLog('ERR', `Failed to open recent project: ${err.message}`);
+    }
   };
 
   handleStartPlot = () => {
@@ -391,8 +417,8 @@ export default class PlotterStudio extends PureComponent {
 
   render() {
     const {
-      doc, mode, tool, selectedIds, cursorMm, gcodeResult, previewData,
-      ports, selectedPort, baudRate, isConnected, activeState, machinePos, streamStatus, serialLogs,
+      doc, mode, tool, selectedIds, cursorMm, gcodeResult, gcodeValidation, previewData, recentProjects,
+      ports, selectedPort, baudRate, isConnected, workflowState, activeState, machinePos, streamStatus, serialLogs,
     } = this.state;
 
     const isSimulated = isConnected && String(selectedPort).startsWith('sim://');
@@ -434,6 +460,20 @@ export default class PlotterStudio extends PureComponent {
             <button type="button" className="gpp-btn" onClick={this.handleNewProject}>New</button>
             <button type="button" className="gpp-btn" onClick={() => this.projectInputRef && this.projectInputRef.click()}>Open</button>
             <button type="button" className="gpp-btn" onClick={this.handleSaveProject}>Save</button>
+            {recentProjects.length > 0 && (
+              <select
+                className="gpp-select"
+                style={{ width: '110px' }}
+                value=""
+                onChange={(e) => this.handleOpenRecent(e.target.value)}
+                title="Open Recent Project"
+              >
+                <option value="">Recent...</option>
+                {recentProjects.map((r) => (
+                  <option key={r.name} value={r.name}>{r.name}</option>
+                ))}
+              </select>
+            )}
             <button type="button" className="gpp-btn" onClick={() => downloadTextFile(`${doc.name || 'plot'}.svg`, exportDocumentToSvg(doc), 'image/svg+xml')}>
               Export SVG
             </button>
@@ -450,12 +490,12 @@ export default class PlotterStudio extends PureComponent {
 
           <div className="gpp-topbar-group">
             <button type="button" className="gpp-btn" onClick={this.handleGenerateGCode}>Generate G-Code</button>
-            <button type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0} onClick={this.handleStartPlot}>
+            <button type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0 || workflowState === 'running'} onClick={this.handleStartPlot}>
               Plot
             </button>
-            <button type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected} onClick={() => controller.command('gcode:pause')}>Pause</button>
-            <button type="button" className="gpp-btn" disabled={!isConnected} onClick={() => controller.command('gcode:resume')}>Resume</button>
-            <button type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected} onClick={() => controller.command('gcode:stop', { force: true })}>Stop</button>
+            <button type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected || workflowState !== 'running'} onClick={() => controller.command('gcode:pause')}>Pause</button>
+            <button type="button" className="gpp-btn" disabled={!isConnected || workflowState !== 'paused'} onClick={() => controller.command('gcode:resume')}>Resume</button>
+            <button type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected || workflowState === 'idle'} onClick={() => controller.command('gcode:stop', { force: true })}>Stop</button>
 
             <div className="gpp-conn-pill" title={isConnected ? `Connected to ${selectedPort}` : 'Not connected'}>
               <span className={dotClass} />
@@ -515,10 +555,12 @@ export default class PlotterStudio extends PureComponent {
             doc={doc}
             selectedIds={selectedIds}
             gcodeResult={gcodeResult}
+            gcodeValidation={gcodeValidation}
             ports={ports}
             selectedPort={selectedPort}
             baudRate={baudRate}
             isConnected={isConnected}
+            isRunning={workflowState === 'running'}
             isSimulated={isSimulated}
             serialLogs={serialLogs}
             onUpdateWorkArea={(w, h) => this.commitDocument({ ...doc, workArea: { width: w, height: h } })}
@@ -568,7 +610,9 @@ export default class PlotterStudio extends PureComponent {
           </div>
           <div className="gpp-statusbar-group">
             {streamStatus.total > 0 && (
-              <span>Stream: {streamStatus.received}/{streamStatus.total} lines</span>
+              <span>
+                Stream: {streamStatus.received}/{streamStatus.total} lines ({Math.round((streamStatus.received / streamStatus.total) * 100)}%)
+              </span>
             )}
             <span>MPos: X {machinePos.x.toFixed(2)} Y {machinePos.y.toFixed(2)} Z {machinePos.z.toFixed(2)}</span>
           </div>

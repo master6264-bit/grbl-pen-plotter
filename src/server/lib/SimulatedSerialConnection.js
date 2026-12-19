@@ -1,9 +1,18 @@
 import { EventEmitter } from 'events';
+import fs from 'fs';
 import path from 'path';
 
-// Load GrblSimulator from repository root grbl-simulator
+// Load GrblSimulator from packaged server/lib or repository root grbl-simulator
+const simulatorCandidates = [
+  path.resolve(__dirname, './grbl-simulator.js'),
+  path.resolve(__dirname, '../../../grbl-simulator/grbl-simulator.js'),
+];
+const simulatorPath = simulatorCandidates.find((p) => fs.existsSync(p));
+if (!simulatorPath) {
+  throw new Error(`Unable to locate grbl-simulator.js in: ${simulatorCandidates.join(', ')}`);
+}
 // eslint-disable-next-line import/no-dynamic-require
-const GrblSimulator = require(path.resolve(__dirname, '../../../grbl-simulator/grbl-simulator.js'));
+const GrblSimulator = require(simulatorPath);
 
 export const SIMULATED_PORT_PATH = 'sim://grbl-pen-plotter';
 export const SIMULATED_PORT_MANUFACTURER = '[SIMULATED] GRBL 1.1 Pen Plotter (28BYJ-48 + SG90)';

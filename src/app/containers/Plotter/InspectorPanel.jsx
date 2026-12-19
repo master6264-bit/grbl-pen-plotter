@@ -153,7 +153,7 @@ export default class InspectorPanel extends PureComponent {
   }
 
   renderGCodeTab() {
-    const { doc, gcodeResult, onUpdatePlotConfig, onSelectProfile, onGenerateGCode, onExportGCode } = this.props;
+    const { doc, gcodeResult, gcodeValidation, onUpdatePlotConfig, onSelectProfile, onGenerateGCode, onExportGCode } = this.props;
     const profile = getProfileById(doc.profileId);
     const cfg = doc.plotConfig || {};
     const stats = gcodeResult && gcodeResult.stats;
@@ -251,6 +251,7 @@ export default class InspectorPanel extends PureComponent {
             <div className="gpp-stat-row"><span>Draw Distance</span><span className="gpp-stat-val">{stats.drawDistanceMm.toFixed(1)} mm</span></div>
             <div className="gpp-stat-row"><span>Rapid Travel</span><span className="gpp-stat-val">{stats.rapidDistanceMm.toFixed(1)} mm</span></div>
             <div className="gpp-stat-row"><span>Work Area Check</span><span className="gpp-stat-val" style={{ color: stats.withinBounds ? 'var(--gpp-ok)' : 'var(--gpp-err)' }}>{stats.withinBounds ? 'Within Bounds' : `${stats.outOfBoundsPoints} pts outside`}</span></div>
+            <div className="gpp-stat-row"><span>GRBL Syntax Check</span><span className="gpp-stat-val" style={{ color: (!gcodeValidation || gcodeValidation.valid) ? 'var(--gpp-ok)' : 'var(--gpp-warn)' }}>{(!gcodeValidation || gcodeValidation.valid) ? 'Valid GRBL 1.1' : `${gcodeValidation.unsupportedCommands.length} unsupported`}</span></div>
             <div className="gpp-mono-box" style={{ marginTop: '6px' }}>
               {gcodeResult.gcode.split('\n').slice(0, 60).join('\n')}
               {gcodeResult.lines.length > 60 ? `\n... (${gcodeResult.lines.length - 60} more lines)` : ''}
@@ -262,9 +263,10 @@ export default class InspectorPanel extends PureComponent {
   }
 
   renderControlTab() {
-    const { isConnected, doc, onJog, onPenUp, onPenDown, onHome, onUnlock, onFeedHold, onResume, onStopJob, onSoftReset, onSendRawCommand } = this.props;
+    const { isConnected, isRunning, doc, onJog, onPenUp, onPenDown, onHome, onUnlock, onFeedHold, onResume, onStopJob, onSoftReset, onSendRawCommand } = this.props;
     const { jogStepMm, jogFeedRate, mdiInput } = this.state;
     const profile = getProfileById(doc.profileId);
+    const motionDisabled = !isConnected || isRunning;
 
     return (
       <div>
@@ -287,13 +289,13 @@ export default class InspectorPanel extends PureComponent {
           </div>
           <div className="gpp-jog-grid">
             <div />
-            <button type="button" className="gpp-btn gpp-jog-btn" disabled={!isConnected} onClick={() => onJog(0, jogStepMm, jogFeedRate)}>Y+</button>
+            <button type="button" className="gpp-btn gpp-jog-btn" disabled={motionDisabled} onClick={() => onJog(0, jogStepMm, jogFeedRate)}>Y+</button>
             <div />
-            <button type="button" className="gpp-btn gpp-jog-btn" disabled={!isConnected} onClick={() => onJog(-jogStepMm, 0, jogFeedRate)}>X−</button>
-            <button type="button" className="gpp-btn gpp-jog-btn" disabled={!isConnected} onClick={() => onSendRawCommand('G92 X0 Y0')}>Zero</button>
-            <button type="button" className="gpp-btn gpp-jog-btn" disabled={!isConnected} onClick={() => onJog(jogStepMm, 0, jogFeedRate)}>X+</button>
+            <button type="button" className="gpp-btn gpp-jog-btn" disabled={motionDisabled} onClick={() => onJog(-jogStepMm, 0, jogFeedRate)}>X−</button>
+            <button type="button" className="gpp-btn gpp-jog-btn" disabled={motionDisabled} onClick={() => onSendRawCommand('G92 X0 Y0')}>Zero</button>
+            <button type="button" className="gpp-btn gpp-jog-btn" disabled={motionDisabled} onClick={() => onJog(jogStepMm, 0, jogFeedRate)}>X+</button>
             <div />
-            <button type="button" className="gpp-btn gpp-jog-btn" disabled={!isConnected} onClick={() => onJog(0, -jogStepMm, jogFeedRate)}>Y−</button>
+            <button type="button" className="gpp-btn gpp-jog-btn" disabled={motionDisabled} onClick={() => onJog(0, -jogStepMm, jogFeedRate)}>Y−</button>
             <div />
           </div>
         </div>
@@ -301,15 +303,15 @@ export default class InspectorPanel extends PureComponent {
         <div className="gpp-section">
           <div className="gpp-section-title">Pen Mechanism</div>
           <div style={{ display: 'flex', gap: '6px' }}>
-            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={!isConnected} onClick={onPenUp}>Pen Up ({profile.penUpCommand})</button>
-            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={!isConnected} onClick={onPenDown}>Pen Down ({profile.penDownCommand})</button>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={onPenUp}>Pen Up ({profile.penUpCommand})</button>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={onPenDown}>Pen Down ({profile.penDownCommand})</button>
           </div>
         </div>
 
         <div className="gpp-section">
           <div className="gpp-section-title">Machine State & Safety</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-            <button type="button" className="gpp-btn" disabled={!isConnected || !profile.homingSupported} title={profile.homingSupported ? 'Home ($H)' : 'Homing disabled in profile (no endstops)'} onClick={onHome}>
+            <button type="button" className="gpp-btn" disabled={motionDisabled || !profile.homingSupported} title={profile.homingSupported ? 'Home ($H)' : 'Homing disabled in profile (no endstops)'} onClick={onHome}>
               Home ($H)
             </button>
             <button type="button" className="gpp-btn" disabled={!isConnected} onClick={onUnlock}>Unlock ($X)</button>

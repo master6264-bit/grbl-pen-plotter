@@ -168,3 +168,39 @@ export function parseGCodeForPreview(gcodeText, profileOrId = null) {
     },
   };
 }
+
+const SUPPORTED_G_CODES = new Set([0, 1, 2, 3, 4, 10, 17, 18, 19, 20, 21, 28, 30, 38.2, 53, 54, 55, 56, 57, 58, 59, 90, 91, 92, 92.1, 93, 94]);
+const SUPPORTED_M_CODES = new Set([0, 1, 2, 3, 4, 5, 7, 8, 9, 30]);
+
+/**
+ * Validate G-code lines against GRBL 1.1 supported commands for pen plotting.
+ */
+export function validateGCode(gcodeText) {
+  const lines = String(gcodeText || '').split(/\r?\n/);
+  const warnings = [];
+  const unsupportedCommands = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
+    if (!raw || raw.startsWith('$') || raw === '%') continue;
+
+    const words = raw.match(/[A-Z][+-]?(?:\d+\.?\d*|\.\d+)/gi) || [];
+    for (const w of words) {
+      const letter = w[0].toUpperCase();
+      const val = parseFloat(w.slice(1));
+      if (letter === 'G' && !SUPPORTED_G_CODES.has(val)) {
+        unsupportedCommands.push({ line: i + 1, command: w.toUpperCase() });
+        warnings.push(`Line ${i + 1}: Unsupported GRBL G-code ${w.toUpperCase()}`);
+      } else if (letter === 'M' && !SUPPORTED_M_CODES.has(val)) {
+        unsupportedCommands.push({ line: i + 1, command: w.toUpperCase() });
+        warnings.push(`Line ${i + 1}: Unsupported GRBL M-code ${w.toUpperCase()}`);
+      }
+    }
+  }
+
+  return {
+    valid: unsupportedCommands.length === 0,
+    warnings,
+    unsupportedCommands,
+  };
+}

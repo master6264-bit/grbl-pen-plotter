@@ -27,3 +27,4 @@ mkdir -p dist/cncjs/server
 
 cp -af src/app/{favicon.ico,i18n,images,assets} dist/cncjs/app/
 cp -af src/server/{i18n,views} dist/cncjs/server/
+cp -af grbl-simulator/grbl-simulator.js dist/cncjs/server/lib/grbl-simulator.js

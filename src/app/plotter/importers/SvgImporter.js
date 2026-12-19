@@ -101,6 +101,89 @@ function parsePointsList(str) {
 }
 
 /**
+ * Convert an SVG elliptical arc endpoint parameterization to polyline points.
+ * Implements W3C SVG 1.1 F.6.5/F.6.6 center parameterization.
+ */
+function svgArcToPolyline(x1, y1, rxIn, ryIn, phiDeg, largeArcFlag, sweepFlag, x2, y2, segments = 24) {
+  if (Math.hypot(x2 - x1, y2 - y1) < 1e-6) {
+    return [];
+  }
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  if (rx < 1e-6 || ry < 1e-6) {
+    return [{ x: x2, y: y2 }];
+  }
+
+  const phi = (phiDeg * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  const rx2 = rx * rx;
+  const ry2 = ry * ry;
+  const x1p2 = x1p * x1p;
+  const y1p2 = y1p * y1p;
+
+  const lambda = x1p2 / rx2 + y1p2 / ry2;
+  if (lambda > 1) {
+    const s = Math.sqrt(lambda);
+    rx *= s;
+    ry *= s;
+  }
+
+  const rx2Adj = rx * rx;
+  const ry2Adj = ry * ry;
+  const num = Math.max(0, rx2Adj * ry2Adj - rx2Adj * y1p2 - ry2Adj * x1p2);
+  const den = rx2Adj * y1p2 + ry2Adj * x1p2;
+  const factor = den > 1e-9 ? Math.sqrt(num / den) : 0;
+  const sign = largeArcFlag === sweepFlag ? -1 : 1;
+  const cxp = sign * factor * ((rx * y1p) / ry);
+  const cyp = sign * factor * (-(ry * x1p) / rx);
+
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+
+  const vecAngle = (ux, uy, vx, vy) => {
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    const ratio = len > 1e-9 ? Math.max(-1, Math.min(1, dot / len)) : 1;
+    const ang = Math.acos(ratio);
+    return ux * vy - uy * vx < 0 ? -ang : ang;
+  };
+
+  const theta1 = vecAngle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dTheta = vecAngle(
+    (x1p - cxp) / rx,
+    (y1p - cyp) / ry,
+    (-x1p - cxp) / rx,
+    (-y1p - cyp) / ry
+  );
+
+  if (!sweepFlag && dTheta > 0) {
+    dTheta -= Math.PI * 2;
+  } else if (sweepFlag && dTheta < 0) {
+    dTheta += Math.PI * 2;
+  }
+
+  const steps = Math.max(4, Math.ceil((Math.abs(dTheta) / (Math.PI * 2)) * segments));
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const theta = theta1 + (dTheta * i) / steps;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    pts.push({
+      x: cx + cosPhi * rx * cosT - sinPhi * ry * sinT,
+      y: cy + sinPhi * rx * cosT + cosPhi * ry * sinT,
+    });
+  }
+  return pts;
+}
+
+/**
  * Tokenize and flatten an SVG <path d="..."> attribute into polylines.
  */
 export function parseSvgPathData(d) {
@@ -227,21 +310,17 @@ export function parseSvgPathData(d) {
         x = x2;
         y = y2;
       } else if (upper === 'A') {
-        // Approximate elliptical arc endpoint (consume 7 params)
         const rx = nextNum();
         const ry = nextNum();
-        nextNum(); // xAxisRotation
-        nextNum(); // largeArcFlag
-        nextNum(); // sweepFlag
+        const xAxisRotation = nextNum();
+        const largeArcFlag = nextNum() !== 0;
+        const sweepFlag = nextNum() !== 0;
         const nx = nextNum() + (rel ? x : 0);
         const ny = nextNum() + (rel ? y : 0);
-        // Linear + midpoint fallback for robustness
-        if (rx > 0 && ry > 0) {
-          current.push({ x: (x + nx) / 2, y: (y + ny) / 2 });
-        }
+        const pts = svgArcToPolyline(x, y, rx, ry, xAxisRotation, largeArcFlag, sweepFlag, nx, ny, 32);
+        current.push(...pts);
         x = nx;
         y = ny;
-        current.push({ x, y });
         lastCp = null;
       } else {
         i += 1;
