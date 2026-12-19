@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import { createDefaultDocument, addObject } from 'app/plotter/drawing/DocumentModel';
 import { importSvgString } from 'app/plotter/importers/SvgImporter';
 import { generateGCode } from 'app/plotter/gcode/GCodeGenerator';
@@ -94,15 +95,17 @@ describe('End-to-End GRBL Pen Plotter Workflow (SimulatedSerialConnection + Grbl
     const timers = [];
 
     const finish = (err) => {
-      if (finished) return;
+      if (finished) {
+        return;
+      }
       finished = true;
       timers.forEach((t) => clearTimeout(t));
-      if (controller.queryTimer) {
-        clearInterval(controller.queryTimer);
-        controller.queryTimer = null;
+      controller.destroy();
+      if (err) {
+        done(err);
+      } else {
+        done();
       }
-      if (err) done(err);
-      else done();
     };
 
     const mockSocket = {
@@ -162,7 +165,9 @@ describe('End-to-End GRBL Pen Plotter Workflow (SimulatedSerialConnection + Grbl
     });
 
     controller.open((err) => {
-      if (err) finish(err);
+      if (err) {
+        finish(err);
+      }
     });
   }, 15000);
 });

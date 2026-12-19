@@ -5,22 +5,35 @@
 
 const GrblSimulator = require('../grbl-simulator');
 
+const activeSims = [];
+const createSim = () => {
+    const sim = new GrblSimulator();
+    activeSims.push(sim);
+    return sim;
+};
+
+afterEach(() => {
+    while (activeSims.length > 0) {
+        activeSims.pop().destroy();
+    }
+});
+
 describe('GrblSimulator - Initialization', () => {
     it('should initialize with default state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.machineState).toBe('Idle');
         expect(sim.alarmCode).toBe(0);
     });
 
     it('should initialize machine position at origin', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.machinePosition.x).toBe(0);
         expect(sim.machinePosition.y).toBe(0);
         expect(sim.machinePosition.z).toBe(0);
     });
 
     it('should initialize with default parser state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.motion).toBe('G0');
         expect(sim.parserState.coordinate).toBe('G54');
         expect(sim.parserState.plane).toBe('G17');
@@ -29,14 +42,14 @@ describe('GrblSimulator - Initialization', () => {
     });
 
     it('should initialize with default settings', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.settings[110]).toBe(500.0); // X max rate
         expect(sim.settings[111]).toBe(500.0); // Y max rate
         expect(sim.settings[112]).toBe(500.0); // Z max rate
     });
 
     it('should return startup message', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const msg = sim.getStartupMessage();
         expect(msg).toContain('Grbl 1.1h');
     });
@@ -44,7 +57,7 @@ describe('GrblSimulator - Initialization', () => {
 
 describe('GrblSimulator - Real-time Commands', () => {
     it('should respond to status query (?)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processRealtimeCommand('?');
         expect(response).toContain('<Idle');
         expect(response).toContain('MPos:');
@@ -52,21 +65,21 @@ describe('GrblSimulator - Real-time Commands', () => {
     });
 
     it('should handle feed hold (!)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Run';
         sim.processRealtimeCommand('!');
         expect(sim.machineState).toBe('Hold');
     });
 
     it('should handle cycle start (~)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Hold';
         sim.processRealtimeCommand('~');
         expect(sim.machineState).toBe('Idle');
     });
 
     it('should handle soft reset (Ctrl-X)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 10, y: 20, z: 30 };
         sim.feedRate = 500;
         const response = sim.processRealtimeCommand('\x18');
@@ -77,7 +90,7 @@ describe('GrblSimulator - Real-time Commands', () => {
 
 describe('GrblSimulator - System Commands', () => {
     it('should list settings ($$)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$$');
         expect(response).toContain('$0=');
         expect(response).toContain('$110=');
@@ -85,7 +98,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should get parser state ($G)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$G');
         expect(response).toContain('[GC:');
         expect(response).toContain('G0');
@@ -94,7 +107,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should get build info ($I)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$I');
         expect(response).toContain('[VER:');
         expect(response).toContain('1.1h');
@@ -102,7 +115,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should get parameters ($#)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$#');
         expect(response).toContain('[G54:');
         expect(response).toContain('[G92:');
@@ -111,7 +124,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should get startup blocks ($N)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$N');
         expect(response).toContain('$N0=');
         expect(response).toContain('$N1=');
@@ -119,14 +132,14 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should modify settings ($x=val)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$100=300');
         expect(response).toBe('ok\r\n');
         expect(sim.settings[100]).toBe(300);
     });
 
     it('should toggle check mode ($C)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.machineState).toBe('Idle');
 
         let response = sim.processLine('$C');
@@ -139,7 +152,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should kill alarm lock ($X)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Alarm';
         sim.alarmCode = 1;
 
@@ -150,7 +163,7 @@ describe('GrblSimulator - System Commands', () => {
     });
 
     it('should enter sleep mode ($SLP)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const response = sim.processLine('$SLP');
         expect(response).toContain('Sleeping');
         expect(sim.machineState).toBe('Sleep');
@@ -159,7 +172,7 @@ describe('GrblSimulator - System Commands', () => {
 
 describe('GrblSimulator - G-code Parsing', () => {
     it('should parse G-code commands', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('G0 X10 Y20 Z5 F500');
 
         expect(parsed.commands).toContain('G0');
@@ -170,20 +183,20 @@ describe('GrblSimulator - G-code Parsing', () => {
     });
 
     it('should normalize G-codes (G00 -> G0)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('G00 X10');
         expect(parsed.commands).toContain('G0');
     });
 
     it('should parse M-codes', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('M3 S1000');
         expect(parsed.commands).toContain('M3');
         expect(parsed.words.S).toBe(1000);
     });
 
     it('should parse arc parameters (I, J, K, R)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('G2 X10 Y0 I5 J0');
 
         expect(parsed.commands).toContain('G2');
@@ -192,7 +205,7 @@ describe('GrblSimulator - G-code Parsing', () => {
     });
 
     it('should parse negative values', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('G1 X-10 Y-20 Z-5');
 
         expect(parsed.coords.x).toBe(-10);
@@ -201,7 +214,7 @@ describe('GrblSimulator - G-code Parsing', () => {
     });
 
     it('should parse decimal values', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const parsed = sim.parseGCodeLine('G1 X10.5 Y20.125 F100.5');
 
         expect(parsed.coords.x).toBe(10.5);
@@ -212,7 +225,7 @@ describe('GrblSimulator - G-code Parsing', () => {
 
 describe('GrblSimulator - Modal State Updates', () => {
     it('should update motion mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.motion).toBe('G0');
 
         sim.processLine('G1 F100');
@@ -220,7 +233,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update distance mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.distance).toBe('G90');
 
         sim.processLine('G91');
@@ -231,7 +244,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update units mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.units).toBe('G21');
 
         sim.processLine('G20');
@@ -242,7 +255,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update plane selection', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.plane).toBe('G17');
 
         sim.processLine('G18');
@@ -253,7 +266,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update coordinate system', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.coordinate).toBe('G54');
 
         sim.processLine('G55');
@@ -262,7 +275,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update spindle mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.spindle).toBe('M5');
 
         sim.processLine('M3 S1000');
@@ -274,7 +287,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update coolant mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.parserState.coolant).toBe('M9');
 
         sim.processLine('M8');
@@ -285,7 +298,7 @@ describe('GrblSimulator - Modal State Updates', () => {
     });
 
     it('should update feed rate', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.feedRate).toBe(0);
 
         sim.processLine('G1 F500');
@@ -295,7 +308,7 @@ describe('GrblSimulator - Modal State Updates', () => {
 
 describe('GrblSimulator - Position Calculation', () => {
     it('should calculate absolute position', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.parserState.distance = 'G90';
 
         const pos = sim.calculateMachinePosition({ x: 10, y: 20, z: 5 });
@@ -305,7 +318,7 @@ describe('GrblSimulator - Position Calculation', () => {
     });
 
     it('should calculate incremental position', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.parserState.distance = 'G91';
         sim.machinePosition = { x: 10, y: 10, z: 10 };
 
@@ -316,7 +329,7 @@ describe('GrblSimulator - Position Calculation', () => {
     });
 
     it('should apply WCS offset in absolute mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.workCoordinateOffsets['G54'] = { x: 10, y: 20, z: 0 };
         sim.parserState.distance = 'G90';
 
@@ -327,7 +340,7 @@ describe('GrblSimulator - Position Calculation', () => {
     });
 
     it('should apply G92 offset in absolute mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.g92Offset = { x: 5, y: 5, z: 5 };
         sim.parserState.distance = 'G90';
 
@@ -338,7 +351,7 @@ describe('GrblSimulator - Position Calculation', () => {
     });
 
     it('should convert inches to mm', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.parserState.units = 'G20'; // Inches
         sim.parserState.distance = 'G90';
 
@@ -350,7 +363,7 @@ describe('GrblSimulator - Position Calculation', () => {
 
 describe('GrblSimulator - G92 Coordinate Offset', () => {
     it('should set G92 offset', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 50, y: 50, z: 50 };
 
         // G92 X0 Y0 Z0 means "current position is now 0,0,0"
@@ -364,7 +377,7 @@ describe('GrblSimulator - G92 Coordinate Offset', () => {
     });
 
     it('should clear G92 offset with G92.1', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.g92Offset = { x: 10, y: 20, z: 30 };
 
         sim.processLine('G92.1');
@@ -377,7 +390,7 @@ describe('GrblSimulator - G92 Coordinate Offset', () => {
 
 describe('GrblSimulator - G10 L2 Work Coordinate Offset', () => {
     it('should set G54 offset with G10 L2 P1', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         sim.processLine('G10 L2 P1 X10 Y20 Z5');
 
@@ -387,7 +400,7 @@ describe('GrblSimulator - G10 L2 Work Coordinate Offset', () => {
     });
 
     it('should set G55 offset with G10 L2 P2', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         sim.processLine('G10 L2 P2 X100 Y100');
 
@@ -399,7 +412,7 @@ describe('GrblSimulator - G10 L2 Work Coordinate Offset', () => {
 
 describe('GrblSimulator - Error Handling', () => {
     it('should reject commands in alarm state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Alarm';
 
         const response = sim.processLine('G0 X10');
@@ -407,7 +420,7 @@ describe('GrblSimulator - Error Handling', () => {
     });
 
     it('should reject G1 without feed rate', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.feedRate = 0;
 
         // G1 with feed rate 0 should return error:22
@@ -417,7 +430,7 @@ describe('GrblSimulator - Error Handling', () => {
     });
 
     it('should reject line exceeding 80 characters', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const longLine = 'G1 X' + '1'.repeat(80);
 
         const response = sim.processLine(longLine);
@@ -425,14 +438,14 @@ describe('GrblSimulator - Error Handling', () => {
     });
 
     it('should reject invalid system commands', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const response = sim.processLine('$INVALID');
         expect(response).toBe('error:3\r\n');
     });
 
     it('should reject homing when disabled', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[22] = 0; // Homing disabled
 
         const response = sim.processLine('$H');
@@ -442,7 +455,7 @@ describe('GrblSimulator - Error Handling', () => {
 
 describe('GrblSimulator - Jogging', () => {
     it('should accept jog command in Idle state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.machineState).toBe('Idle');
 
         const result = sim.processJogCommand('X10 F500');
@@ -450,21 +463,21 @@ describe('GrblSimulator - Jogging', () => {
     });
 
     it('should reject jog without feed rate', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const response = sim.processJogCommand('X10');
         expect(response).toBe('error:22\r\n');
     });
 
     it('should reject jog without axis words', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const response = sim.processJogCommand('F500');
         expect(response).toBe('error:26\r\n');
     });
 
     it('should reject jog in non-Idle state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Alarm';
 
         const response = sim.processJogCommand('X10 F500');
@@ -472,7 +485,7 @@ describe('GrblSimulator - Jogging', () => {
     });
 
     it('should not modify parser state after jog', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.feedRate = 100;
 
         sim.processJogCommand('X10 F500');
@@ -484,13 +497,13 @@ describe('GrblSimulator - Jogging', () => {
 
 describe('GrblSimulator - Status Report', () => {
     it('should include state in status report', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const report = sim.generateStatusReport();
         expect(report).toContain('<Idle');
     });
 
     it('should include position in status report', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 10, y: 20, z: 5 };
 
         const report = sim.generateStatusReport();
@@ -500,7 +513,7 @@ describe('GrblSimulator - Status Report', () => {
     });
 
     it('should include feed/spindle in status report', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.feedRate = 500;
         sim.spindleSpeed = 1000;
 
@@ -509,14 +522,14 @@ describe('GrblSimulator - Status Report', () => {
     });
 
     it('should include buffer state in status report', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[10] = 3; // Set bits 0 and 1 (MPos + Buffer state)
         const report = sim.generateStatusReport();
         expect(report).toContain('Bf:');
     });
 
     it('should use MPos when $10 bit 0 is set', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[10] = 1; // Bit 0 = MPos
 
         const report = sim.generateStatusReport();
@@ -524,7 +537,7 @@ describe('GrblSimulator - Status Report', () => {
     });
 
     it('should use WPos when $10 bit 0 is not set', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[10] = 0; // Bit 0 = WPos
 
         const report = sim.generateStatusReport();
@@ -534,7 +547,7 @@ describe('GrblSimulator - Status Report', () => {
 
 describe('GrblSimulator - WCO and Override Reporting', () => {
     it('should report WCO every 10 status reports in Idle state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Idle';
         sim.reportWcoCounter = 0;
         sim.reportOvrCounter = 0;
@@ -556,7 +569,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report WCO every 30 status reports in Run state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Run';
         sim.reportWcoCounter = 0;
         sim.reportOvrCounter = 0;
@@ -577,7 +590,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report overrides every 10 status reports in Idle state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Idle';
         sim.reportWcoCounter = 0;
         sim.reportOvrCounter = 0;
@@ -599,7 +612,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report overrides every 20 status reports in Run state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Run';
         sim.reportWcoCounter = 0;
         sim.reportOvrCounter = 0;
@@ -621,7 +634,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report WCO immediately after G92 command', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 50, y: 50, z: 50 };
         sim.reportWcoCounter = 5; // Set to middle of cycle
 
@@ -637,7 +650,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report WCO immediately after G54-G59 command', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.reportWcoCounter = 5; // Set to middle of cycle
 
         // Execute G55
@@ -652,7 +665,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should report WCO immediately after G10 L2 command', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.reportWcoCounter = 5; // Set to middle of cycle
 
         // Execute G10 L2 P1
@@ -667,7 +680,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should trigger override reporting after WCO is reported', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machineState = 'Idle';
         sim.reportWcoCounter = 0;
         sim.reportOvrCounter = 5; // Set to middle of cycle
@@ -691,7 +704,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should include WCO values correctly', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.workCoordinateOffsets['G54'] = { x: 10, y: 20, z: 5 };
         sim.g92Offset = { x: 1, y: 2, z: 0.5 };
         sim.reportWcoCounter = 0;
@@ -703,7 +716,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
     });
 
     it('should include override values in status report', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.feedOverride = 110;
         sim.rapidOverride = 75;
         sim.spindleOverride = 90;
@@ -718,7 +731,7 @@ describe('GrblSimulator - WCO and Override Reporting', () => {
 
 describe('GrblSimulator - Coolant State Reporting', () => {
     it('should handle M7 (mist coolant)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M7');
 
         expect(sim.parserState.coolant).toBe('M7');
@@ -728,7 +741,7 @@ describe('GrblSimulator - Coolant State Reporting', () => {
     });
 
     it('should handle M8 (flood coolant)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M8');
 
         expect(sim.parserState.coolant).toBe('M8');
@@ -738,7 +751,7 @@ describe('GrblSimulator - Coolant State Reporting', () => {
     });
 
     it('should handle M7 and M8 simultaneously (both active)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M7');
         sim.processLine('M8');
 
@@ -750,7 +763,7 @@ describe('GrblSimulator - Coolant State Reporting', () => {
     });
 
     it('should handle M9 (turn off all coolant)', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M7');
         sim.processLine('M8');
         expect(sim.parserState.coolant).toBe('M7 M8');
@@ -764,7 +777,7 @@ describe('GrblSimulator - Coolant State Reporting', () => {
     });
 
     it('should report correct $G parser state for M7 M8', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M7');
         sim.processLine('M8');
 
@@ -779,7 +792,7 @@ describe('GrblSimulator - Coolant State Reporting', () => {
 
 describe('GrblSimulator - Accessory State Reporting', () => {
     it('should report spindle CW (M3) in accessory state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M3 S1000');
 
         const report = sim.generateStatusReport();
@@ -787,7 +800,7 @@ describe('GrblSimulator - Accessory State Reporting', () => {
     });
 
     it('should report spindle CCW (M4) in accessory state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M4 S1000');
 
         const report = sim.generateStatusReport();
@@ -795,7 +808,7 @@ describe('GrblSimulator - Accessory State Reporting', () => {
     });
 
     it('should report combined spindle and coolant states', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.processLine('M3 S1000');
         sim.processLine('M7'); // Mist
         sim.processLine('M8'); // Flood
@@ -809,7 +822,7 @@ describe('GrblSimulator - Accessory State Reporting', () => {
     });
 
     it('should not include accessory state when all are off', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         // All accessories off by default
 
         const report = sim.generateStatusReport();
@@ -820,7 +833,7 @@ describe('GrblSimulator - Accessory State Reporting', () => {
 
 describe('GrblSimulator - Input Pin State Reporting', () => {
     it('should report probe pin state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.pinState.probe = true;
 
         const report = sim.generateStatusReport();
@@ -828,7 +841,7 @@ describe('GrblSimulator - Input Pin State Reporting', () => {
     });
 
     it('should report limit pins', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.pinState.x = true;
         sim.pinState.y = true;
         sim.pinState.z = true;
@@ -838,7 +851,7 @@ describe('GrblSimulator - Input Pin State Reporting', () => {
     });
 
     it('should report control pins', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.pinState.door = true;
         sim.pinState.hold = true;
 
@@ -850,7 +863,7 @@ describe('GrblSimulator - Input Pin State Reporting', () => {
     });
 
     it('should not include pin state when no pins triggered', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         // All pins off by default
 
         const report = sim.generateStatusReport();
@@ -861,12 +874,12 @@ describe('GrblSimulator - Input Pin State Reporting', () => {
 
 describe('GrblSimulator - Motion State', () => {
     it('should initialize with inactive motion', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.motionState.active).toBe(false);
     });
 
     it('should have default motion state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const motionState = sim.motionState;
 
         expect(motionState.active).toBe(false);
@@ -876,7 +889,7 @@ describe('GrblSimulator - Motion State', () => {
     });
 
     it('should set motion state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.setMotionState({
             active: true,
             type: 'arc',
@@ -891,7 +904,7 @@ describe('GrblSimulator - Motion State', () => {
     });
 
     it('should reset motion state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.setMotionState({ active: true, type: 'arc' });
 
         sim.resetMotionState();
@@ -903,7 +916,7 @@ describe('GrblSimulator - Motion State', () => {
 
 describe('GrblSimulator - Linear Interpolation', () => {
     it('should return machine position when not in motion', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 50, y: 50, z: 50 };
 
         const pos = sim.getCurrentPosition();
@@ -913,7 +926,7 @@ describe('GrblSimulator - Linear Interpolation', () => {
     });
 
     it('should interpolate position during linear motion', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         const now = Date.now();
 
         sim.setMotionState({
@@ -935,7 +948,7 @@ describe('GrblSimulator - Linear Interpolation', () => {
 
 describe('GrblSimulator - Arc Interpolation', () => {
     it('should interpolate arc position', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         // Setup arc motion data
         sim.setMotionState({
@@ -968,13 +981,13 @@ describe('GrblSimulator - Arc Interpolation', () => {
 
 describe('GrblSimulator - Planner Buffer', () => {
     it('should initialize with empty planner', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.plannerBuffer.queue.length).toBe(0);
         expect(sim.plannerBuffer.executing).toBe(null);
     });
 
     it('should get planned end position from queue', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 0, y: 0, z: 0 };
 
         sim.plannerBuffer.queue.push({
@@ -992,7 +1005,7 @@ describe('GrblSimulator - Planner Buffer', () => {
     });
 
     it('should get planned end position from motion when no queue', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 0, y: 0, z: 0 };
 
         sim.setMotionState({
@@ -1006,7 +1019,7 @@ describe('GrblSimulator - Planner Buffer', () => {
     });
 
     it('should get machine position when idle', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.machinePosition = { x: 100, y: 100, z: 100 };
 
         const pos = sim.getPlannedEndPosition();
@@ -1018,7 +1031,7 @@ describe('GrblSimulator - Planner Buffer', () => {
 
 describe('GrblSimulator - Soft Reset', () => {
     it('should clear buffers on reset', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.receiveBuffer.queue.push({ line: 'test', length: 5 });
         sim.receiveBuffer.used = 5;
         sim.plannerBuffer.queue.push({
@@ -1034,7 +1047,7 @@ describe('GrblSimulator - Soft Reset', () => {
     });
 
     it('should reset parser state on reset', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.feedRate = 500;
         sim.spindleSpeed = 1000;
         sim.parserState.motion = 'G1';
@@ -1047,7 +1060,7 @@ describe('GrblSimulator - Soft Reset', () => {
     });
 
     it('should trigger alarm if reset during motion', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.setMotionState({ active: true });
 
         const response = sim.reset();
@@ -1060,7 +1073,7 @@ describe('GrblSimulator - Soft Reset', () => {
 
 describe('GrblSimulator - Alarm System', () => {
     it('should trigger alarm with code', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const response = sim.triggerAlarm(1);
 
@@ -1070,7 +1083,7 @@ describe('GrblSimulator - Alarm System', () => {
     });
 
     it('should clear planner on alarm', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.plannerBuffer.queue.push({
             endPosition: { x: 0, y: 0, z: 0 },
             execute: () => {} // Mock execute function
@@ -1082,7 +1095,7 @@ describe('GrblSimulator - Alarm System', () => {
     });
 
     it('should stop motion on alarm', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.setMotionState({ active: true });
 
         sim.triggerAlarm(2);
@@ -1093,7 +1106,7 @@ describe('GrblSimulator - Alarm System', () => {
 
 describe('GrblSimulator - Soft Limits', () => {
     it('should detect exceeded soft limits', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[130] = 200; // X max travel
         sim.settings[131] = 200; // Y max travel
         sim.settings[132] = 200; // Z max travel
@@ -1104,7 +1117,7 @@ describe('GrblSimulator - Soft Limits', () => {
     });
 
     it('should pass within soft limits', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[130] = 200;
         sim.settings[131] = 200;
         sim.settings[132] = 200;
@@ -1116,7 +1129,7 @@ describe('GrblSimulator - Soft Limits', () => {
 
 describe('GrblSimulator - Dwell (G4)', () => {
     it('should return dwell marker for G4', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const result = sim.processLine('G4 P1');
 
@@ -1125,7 +1138,7 @@ describe('GrblSimulator - Dwell (G4)', () => {
     });
 
     it('should reject G4 without P word', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
 
         const response = sim.processLine('G4');
         expect(response).toBe('error:27\r\n');
@@ -1134,13 +1147,13 @@ describe('GrblSimulator - Dwell (G4)', () => {
 
 describe('GrblSimulator - Laser Mode ($32)', () => {
     it('should initialize with laser mode disabled', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         expect(sim.settings[32]).toBe(0);
         expect(sim.laserPower).toBe(0);
     });
 
     it('should turn off laser when laser mode disabled', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 0; // Laser mode OFF
         sim.processLine('M3 S1000');
         sim.processLine('G1 X10 F500');
@@ -1150,7 +1163,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser during G0 in laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G0';
@@ -1160,7 +1173,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should enable laser during G1 with M3 in laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S750');
         sim.parserState.motion = 'G1';
@@ -1171,7 +1184,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should enable laser during G2/G3 arcs in laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S500');
         sim.parserState.motion = 'G2';
@@ -1182,7 +1195,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser when S0 in laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G1';
@@ -1197,7 +1210,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser when M5 in laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G1';
@@ -1212,7 +1225,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser during Hold state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G1';
@@ -1227,7 +1240,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser during Door state', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G1';
@@ -1242,7 +1255,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should support M4 dynamic laser mode', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M4 S800'); // M4 = dynamic power mode
         sim.parserState.motion = 'G1';
@@ -1254,7 +1267,7 @@ describe('GrblSimulator - Laser Mode ($32)', () => {
     });
 
     it('should turn off laser when no motion is active', () => {
-        const sim = new GrblSimulator();
+        const sim = createSim();
         sim.settings[32] = 1; // Laser mode ON
         sim.processLine('M3 S1000');
         sim.parserState.motion = 'G1';

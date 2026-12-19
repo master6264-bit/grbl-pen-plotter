@@ -74,6 +74,7 @@ export default class PlotterStudio extends PureComponent {
     workPos: { x: 0, y: 0, z: 5 },
     streamStatus: { total: 0, sent: 0, received: 0, state: 'idle' },
     serialLogs: [],
+    lastError: null,
   };
 
   controllerEvents = {
@@ -84,15 +85,22 @@ export default class PlotterStudio extends PureComponent {
       controller.listPorts();
     },
     'workflow:state': (workflowState) => {
-      this.setState({ workflowState: workflowState || 'idle' });
+      const nextWorkflowState = workflowState || 'idle';
+      this.setState((prev) => ({
+        workflowState: nextWorkflowState,
+        streamStatus: nextWorkflowState === 'idle'
+          ? { ...prev.streamStatus, state: 'idle' }
+          : { ...prev.streamStatus, state: nextWorkflowState === 'paused' ? 'paused' : 'running' },
+      }));
     },
     'serialport:list': (ports) => {
       const list = Array.isArray(ports) ? ports : [];
       this.setState((prev) => {
         const hasSelected = list.some((p) => p.port === prev.selectedPort);
+        const fallbackPort = list[0] ? list[0].port : 'sim://grbl-pen-plotter';
         return {
           ports: list,
-          selectedPort: hasSelected ? prev.selectedPort : (list[0] ? list[0].port : 'sim://grbl-pen-plotter'),
+          selectedPort: hasSelected ? prev.selectedPort : fallbackPort,
         };
       });
     },
@@ -102,6 +110,8 @@ export default class PlotterStudio extends PureComponent {
         selectedPort: options.port || this.state.selectedPort,
         baudRate: options.baudrate || this.state.baudRate,
         activeState: 'Idle',
+        workflowState: 'idle',
+        lastError: null,
       });
       this.appendLog('INFO', `Connected to ${options.port} @ ${options.baudrate || 115200} baud`);
     },
@@ -109,17 +119,28 @@ export default class PlotterStudio extends PureComponent {
       this.setState({
         isConnected: false,
         activeState: 'Disconnected',
+        workflowState: 'idle',
         streamStatus: { total: 0, sent: 0, received: 0, state: 'idle' },
+        lastError: null,
       });
       this.appendLog('INFO', 'Serial connection closed');
     },
     'serialport:error': (err) => {
-      this.appendLog('ERR', (err && err.message) || String(err));
+      const message = (err && err.err && err.err.message) ||
+        (err && err.message) ||
+        (err && typeof err === 'object' ? JSON.stringify(err) : String(err));
+      this.setState({ lastError: message });
+      this.appendLog('ERR', message);
     },
     'serialport:read': (data) => {
       const msg = String(data || '').trim();
       if (msg && !msg.startsWith('<')) {
         this.appendLog('RX', msg);
+      }
+      if (/^(?:error|ALARM):\d+/i.test(msg)) {
+        this.setState({ lastError: msg });
+      } else if (/^\[MSG:Caution: Unlocked\]/i.test(msg)) {
+        this.setState({ lastError: null });
       }
     },
     'serialport:write': (data) => {
@@ -129,7 +150,9 @@ export default class PlotterStudio extends PureComponent {
       }
     },
     'controller:state': (type, state) => {
-      if (type !== 'Grbl' || !state) return;
+      if (type !== 'Grbl' || !state) {
+ return;
+}
       const status = state.status || {};
       const mpos = status.mpos || {};
       const wpos = status.wpos || {};
@@ -148,14 +171,22 @@ export default class PlotterStudio extends PureComponent {
       });
     },
     'sender:status': (status) => {
-      if (!status) return;
-      this.setState({
-        streamStatus: {
-          total: status.total || 0,
-          sent: status.sent || 0,
-          received: status.received || 0,
-          state: status.hold ? 'paused' : (status.sent < status.total ? 'running' : 'idle'),
-        },
+      if (!status) {
+ return;
+}
+      this.setState((prev) => {
+        let nextState = 'idle';
+        if (prev.workflowState !== 'idle') {
+          nextState = (status.hold || prev.workflowState === 'paused') ? 'paused' : 'running';
+        }
+        return {
+          streamStatus: {
+            total: status.total || 0,
+            sent: status.sent || 0,
+            received: status.received || 0,
+            state: nextState,
+          },
+        };
       });
     },
   };
@@ -185,9 +216,24 @@ export default class PlotterStudio extends PureComponent {
   }
 
   commitDocument = (nextDoc) => {
+    const prevDoc = this.state.doc;
+    const plotChanged = !prevDoc ||
+      prevDoc.objects !== nextDoc.objects ||
+      prevDoc.workArea !== nextDoc.workArea ||
+      prevDoc.profileId !== nextDoc.profileId ||
+      prevDoc.plotConfig !== nextDoc.plotConfig;
     this.history.push(nextDoc);
     saveAutosave(nextDoc);
-    this.setState({ doc: nextDoc });
+    if (plotChanged) {
+      this.setState({
+        doc: nextDoc,
+        gcodeResult: null,
+        gcodeValidation: null,
+        previewData: null,
+      });
+    } else {
+      this.setState({ doc: nextDoc });
+    }
   };
 
   handleKeyDown = (e) => {
@@ -210,20 +256,40 @@ export default class PlotterStudio extends PureComponent {
     } else if (!mod) {
       const map = { v: 'select', h: 'pan', l: 'line', p: 'polyline', r: 'rect', c: 'circle', f: 'freehand', t: 'text' };
       const nextTool = map[e.key.toLowerCase()];
-      if (nextTool) this.setState({ tool: nextTool });
+      if (nextTool) {
+ this.setState({ tool: nextTool });
+}
     }
   };
 
   handleUndo = () => {
+    if (!this.history.canUndo()) {
+ return;
+}
     const doc = this.history.undo();
     saveAutosave(doc);
-    this.setState({ doc, selectedIds: [] });
+    this.setState({
+      doc,
+      selectedIds: [],
+      gcodeResult: null,
+      gcodeValidation: null,
+      previewData: null,
+    });
   };
 
   handleRedo = () => {
+    if (!this.history.canRedo()) {
+ return;
+}
     const doc = this.history.redo();
     saveAutosave(doc);
-    this.setState({ doc, selectedIds: [] });
+    this.setState({
+      doc,
+      selectedIds: [],
+      gcodeResult: null,
+      gcodeValidation: null,
+      previewData: null,
+    });
   };
 
   handleAddObject = (obj) => {
@@ -237,7 +303,12 @@ export default class PlotterStudio extends PureComponent {
     for (const id of this.state.selectedIds) {
       next = moveObject(next, id, dx, dy);
     }
-    this.setState({ doc: next });
+    this.setState({
+      doc: next,
+      gcodeResult: null,
+      gcodeValidation: null,
+      previewData: null,
+    });
   };
 
   handleCommitMove = () => {
@@ -255,14 +326,18 @@ export default class PlotterStudio extends PureComponent {
   };
 
   handleDuplicateSelected = () => {
-    if (this.state.selectedIds.length === 0) return;
+    if (this.state.selectedIds.length === 0) {
+ return;
+}
     const { doc, newIds } = duplicateObjects(this.state.doc, this.state.selectedIds, 10);
     this.commitDocument(doc);
     this.setState({ selectedIds: newIds });
   };
 
   handleDeleteSelected = () => {
-    if (this.state.selectedIds.length === 0) return;
+    if (this.state.selectedIds.length === 0) {
+ return;
+}
     const nextDoc = deleteObjects(this.state.doc, this.state.selectedIds);
     this.commitDocument(nextDoc);
     this.setState({ selectedIds: [] });
@@ -270,17 +345,25 @@ export default class PlotterStudio extends PureComponent {
 
   handleSvgFileChange = (e) => {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
+    if (!file) {
+ return;
+}
     const reader = new FileReader();
     reader.onload = () => {
-      const imported = importSvgString(String(reader.result || ''), {
-        fileName: file.name,
-        targetWidthMm: Math.min(120, this.state.doc.workArea.width * 0.6),
-      });
-      const id = generateObjectId('svg');
-      const nextDoc = addObject(this.state.doc, { id, ...imported });
-      this.commitDocument(nextDoc);
-      this.setState({ selectedIds: [id], mode: 'draw' });
+      try {
+        const imported = importSvgString(String(reader.result || ''), {
+          fileName: file.name,
+          targetWidthMm: Math.min(120, this.state.doc.workArea.width * 0.6),
+        });
+        const id = generateObjectId('svg');
+        const nextDoc = addObject(this.state.doc, { id, ...imported });
+        this.commitDocument(nextDoc);
+        this.setState({ selectedIds: [id], mode: 'draw' });
+      } catch (err) {
+        const message = (err && err.message) || String(err);
+        this.setState({ lastError: `SVG import failed: ${message}` });
+        this.appendLog('ERR', `SVG import failed: ${message}`);
+      }
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -288,7 +371,9 @@ export default class PlotterStudio extends PureComponent {
 
   handlePngFileChange = (e) => {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
+    if (!file) {
+ return;
+}
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
@@ -325,7 +410,9 @@ export default class PlotterStudio extends PureComponent {
 
   handleProjectFileChange = (e) => {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
+    if (!file) {
+ return;
+}
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -333,7 +420,14 @@ export default class PlotterStudio extends PureComponent {
         this.history.reset(loaded);
         saveAutosave(loaded);
         const recent = recordRecentProject(loaded);
-        this.setState({ doc: loaded, selectedIds: [], recentProjects: recent, gcodeResult: null, previewData: null });
+        this.setState({
+          doc: loaded,
+          selectedIds: [],
+          recentProjects: recent,
+          gcodeResult: null,
+          gcodeValidation: null,
+          previewData: null,
+        });
       } catch (err) {
         this.appendLog('ERR', `Failed to open project: ${err.message}`);
       }
@@ -346,7 +440,13 @@ export default class PlotterStudio extends PureComponent {
     const fresh = createDefaultDocument();
     this.history.reset(fresh);
     saveAutosave(fresh);
-    this.setState({ doc: fresh, selectedIds: [], gcodeResult: null, previewData: null });
+    this.setState({
+      doc: fresh,
+      selectedIds: [],
+      gcodeResult: null,
+      gcodeValidation: null,
+      previewData: null,
+    });
   };
 
   handleSaveProject = () => {
@@ -366,9 +466,13 @@ export default class PlotterStudio extends PureComponent {
   };
 
   handleOpenRecent = (name) => {
-    if (!name) return;
+    if (!name) {
+ return;
+}
     const entry = this.state.recentProjects.find((r) => r.name === name);
-    if (!entry || !entry.snapshot) return;
+    if (!entry || !entry.snapshot) {
+ return;
+}
     try {
       const loaded = deserializeProject(entry.snapshot);
       this.history.reset(loaded);
@@ -380,12 +484,76 @@ export default class PlotterStudio extends PureComponent {
   };
 
   handleStartPlot = () => {
-    if (!this.state.isConnected) return;
+    if (!this.state.isConnected) {
+ return;
+}
     const result = this.state.gcodeResult || this.handleGenerateGCode();
     const name = `${this.state.doc.name || 'plot'}.gcode`;
-    controller.command('gcode:load', name, result.gcode, () => {
+    this.setState({ lastError: null });
+    controller.command('gcode:load', name, result.gcode, (err) => {
+      if (err) {
+        const message = (err && err.message) || String(err);
+        this.setState({ lastError: message });
+        this.appendLog('ERR', message);
+        return;
+      }
       controller.command('gcode:start');
     });
+  };
+
+  handlePausePlot = () => {
+    if (!this.state.isConnected) {
+ return;
+}
+    controller.command('gcode:pause');
+  };
+
+  handleResumePlot = () => {
+    if (!this.state.isConnected) {
+ return;
+}
+    controller.command('gcode:resume');
+  };
+
+  handleStopPlot = () => {
+    if (!this.state.isConnected) {
+ return;
+}
+    controller.command('gcode:stop', { force: true });
+  };
+
+  handleUnlock = () => {
+    if (!this.state.isConnected) {
+ return;
+}
+    this.setState({ lastError: null });
+    controller.command('unlock');
+  };
+
+  handleSoftReset = () => {
+    if (!this.state.isConnected) {
+ return;
+}
+    this.setState({ lastError: null });
+    controller.command('reset');
+  };
+
+  handleSendRawCommand = (cmd) => {
+    if (!this.state.isConnected) {
+ return;
+}
+    const trimmed = String(cmd || '').trim();
+    if (!trimmed) {
+ return;
+}
+    if (trimmed.toUpperCase() === '$X') {
+      this.setState({ lastError: null });
+    }
+    controller.writeln(trimmed);
+  };
+
+  handleDismissError = () => {
+    this.setState({ lastError: null });
   };
 
   handleConnect = () => {
@@ -398,19 +566,25 @@ export default class PlotterStudio extends PureComponent {
   };
 
   handleJog = (dx, dy, feedRate) => {
-    if (!this.state.isConnected) return;
+    if (!this.state.isConnected) {
+      return;
+    }
     const cmd = `$J=G91 G21 X${dx} Y${dy} F${feedRate}`;
     controller.command('gcode', cmd);
   };
 
   handlePenUp = () => {
-    if (!this.state.isConnected) return;
+    if (!this.state.isConnected) {
+      return;
+    }
     const profile = getProfileById(this.state.doc.profileId);
     controller.command('gcode', getPenUpGCode(profile).join('\n'));
   };
 
   handlePenDown = () => {
-    if (!this.state.isConnected) return;
+    if (!this.state.isConnected) {
+      return;
+    }
     const profile = getProfileById(this.state.doc.profileId);
     controller.command('gcode', getPenDownGCode(profile).join('\n'));
   };
@@ -419,12 +593,26 @@ export default class PlotterStudio extends PureComponent {
     const {
       doc, mode, tool, selectedIds, cursorMm, gcodeResult, gcodeValidation, previewData, recentProjects,
       ports, selectedPort, baudRate, isConnected, workflowState, activeState, machinePos, streamStatus, serialLogs,
+      lastError,
     } = this.state;
 
     const isSimulated = isConnected && String(selectedPort).startsWith('sim://');
-    const dotClass = !isConnected
-      ? 'gpp-status-dot'
-      : (activeState === 'Alarm' ? 'gpp-status-dot alarm' : (isSimulated ? 'gpp-status-dot simulated' : 'gpp-status-dot connected'));
+    let dotClass = 'gpp-status-dot';
+    if (isConnected) {
+      if (activeState === 'Alarm') {
+        dotClass = 'gpp-status-dot alarm';
+      } else if (isSimulated) {
+        dotClass = 'gpp-status-dot simulated';
+      } else {
+        dotClass = 'gpp-status-dot connected';
+      }
+    }
+    let connPrefix = 'OFF';
+    if (isSimulated) {
+      connPrefix = 'SIM';
+    } else if (isConnected) {
+      connPrefix = 'USB';
+    }
 
     const tools = [
       { id: 'select', label: 'V', title: 'Select / Move (V)' },
@@ -440,9 +628,33 @@ export default class PlotterStudio extends PureComponent {
     return (
       <div className="gpp-studio">
         {/* Hidden File Inputs */}
-        <input ref={(el) => { this.svgInputRef = el; }} type="file" accept=".svg,image/svg+xml" style={{ display: 'none' }} onChange={this.handleSvgFileChange} />
-        <input ref={(el) => { this.pngInputRef = el; }} type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" style={{ display: 'none' }} onChange={this.handlePngFileChange} />
-        <input ref={(el) => { this.projectInputRef = el; }} type="file" accept=".json,.gpp.json" style={{ display: 'none' }} onChange={this.handleProjectFileChange} />
+        <input
+          ref={(el) => {
+            this.svgInputRef = el;
+          }}
+          type="file"
+          accept=".svg,image/svg+xml"
+          style={{ display: 'none' }}
+          onChange={this.handleSvgFileChange}
+        />
+        <input
+          ref={(el) => {
+            this.pngInputRef = el;
+          }}
+          type="file"
+          accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+          style={{ display: 'none' }}
+          onChange={this.handlePngFileChange}
+        />
+        <input
+          ref={(el) => {
+            this.projectInputRef = el;
+          }}
+          type="file"
+          accept=".json,.gpp.json"
+          style={{ display: 'none' }}
+          onChange={this.handleProjectFileChange}
+        />
 
         {/* Top Application Toolbar */}
         <header className="gpp-topbar">
@@ -483,26 +695,66 @@ export default class PlotterStudio extends PureComponent {
             <button type="button" className={`gpp-segmented-btn ${mode === 'draw' ? 'active' : ''}`} onClick={() => this.setState({ mode: 'draw' })}>
               Draw &amp; Layout
             </button>
-            <button type="button" className={`gpp-segmented-btn ${mode === 'preview' ? 'active' : ''}`} onClick={() => { if (!gcodeResult) this.handleGenerateGCode(); else this.setState({ mode: 'preview' }); }}>
+            <button
+              type="button"
+              className={`gpp-segmented-btn ${mode === 'preview' ? 'active' : ''}`}
+              onClick={() => {
+                if (!gcodeResult) {
+                  this.handleGenerateGCode();
+                } else {
+                  this.setState({ mode: 'preview' });
+                }
+              }}
+            >
               Plot Preview
             </button>
           </div>
 
           <div className="gpp-topbar-group">
             <button type="button" className="gpp-btn" onClick={this.handleGenerateGCode}>Generate G-Code</button>
-            <button type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0 || workflowState === 'running'} onClick={this.handleStartPlot}>
+            <button
+              type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0 || workflowState !== 'idle' || activeState === 'Alarm'}
+              onClick={this.handleStartPlot}
+            >
               Plot
             </button>
-            <button type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected || workflowState !== 'running'} onClick={() => controller.command('gcode:pause')}>Pause</button>
-            <button type="button" className="gpp-btn" disabled={!isConnected || workflowState !== 'paused'} onClick={() => controller.command('gcode:resume')}>Resume</button>
-            <button type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected || workflowState === 'idle'} onClick={() => controller.command('gcode:stop', { force: true })}>Stop</button>
+            <button
+              type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected || workflowState !== 'running'}
+              onClick={this.handlePausePlot}
+            >Pause
+            </button>
+            <button
+              type="button" className="gpp-btn" disabled={!isConnected || workflowState !== 'paused'}
+              onClick={this.handleResumePlot}
+            >Resume
+            </button>
+            <button
+              type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected || workflowState === 'idle'}
+              onClick={this.handleStopPlot}
+            >Stop
+            </button>
 
             <div className="gpp-conn-pill" title={isConnected ? `Connected to ${selectedPort}` : 'Not connected'}>
               <span className={dotClass} />
-              <span>{isSimulated ? 'SIM' : (isConnected ? 'USB' : 'OFF')} · {activeState}</span>
+              <span>{connPrefix} · {activeState}</span>
             </div>
           </div>
         </header>
+
+        {lastError && (
+          <div className="plotter-error-banner" data-testid="plotter-error-banner" role="alert">
+            <span className="plotter-error-text">{lastError}</span>
+            <button
+              type="button"
+              className="gpp-btn plotter-error-dismiss"
+              data-testid="plotter-error-dismiss"
+              aria-label="Dismiss error"
+              onClick={this.handleDismissError}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Main Workspace Body */}
         <div className="gpp-body">
@@ -520,11 +772,27 @@ export default class PlotterStudio extends PureComponent {
               </button>
             ))}
             <div className="gpp-tool-sep" />
-            <button type="button" className="gpp-tool-btn" title="Import SVG" onClick={() => this.svgInputRef && this.svgInputRef.click()}>SVG</button>
-            <button type="button" className="gpp-tool-btn" title="Import PNG (Trace)" onClick={() => this.pngInputRef && this.pngInputRef.click()}>PNG</button>
+            <button
+              type="button" className="gpp-tool-btn" title="Import SVG"
+              onClick={() => this.svgInputRef && this.svgInputRef.click()}
+            >SVG
+            </button>
+            <button
+              type="button" className="gpp-tool-btn" title="Import PNG (Trace)"
+              onClick={() => this.pngInputRef && this.pngInputRef.click()}
+            >PNG
+            </button>
             <div className="gpp-tool-sep" />
-            <button type="button" className="gpp-tool-btn" title="Undo (Cmd/Ctrl+Z)" disabled={!this.history.canUndo()} onClick={this.handleUndo}>↶</button>
-            <button type="button" className="gpp-tool-btn" title="Redo (Cmd/Ctrl+Shift+Z)" disabled={!this.history.canRedo()} onClick={this.handleRedo}>↷</button>
+            <button
+              type="button" className="gpp-tool-btn" title="Undo (Cmd/Ctrl+Z)"
+              disabled={!this.history.canUndo()} onClick={this.handleUndo}
+            >↶
+            </button>
+            <button
+              type="button" className="gpp-tool-btn" title="Redo (Cmd/Ctrl+Shift+Z)"
+              disabled={!this.history.canRedo()} onClick={this.handleRedo}
+            >↷
+            </button>
           </nav>
 
           {/* Center Primary Canvas */}
@@ -560,7 +828,7 @@ export default class PlotterStudio extends PureComponent {
             selectedPort={selectedPort}
             baudRate={baudRate}
             isConnected={isConnected}
-            isRunning={workflowState === 'running'}
+            isRunning={workflowState !== 'idle'}
             isSimulated={isSimulated}
             serialLogs={serialLogs}
             onUpdateWorkArea={(w, h) => this.commitDocument({ ...doc, workArea: { width: w, height: h } })}
@@ -589,12 +857,12 @@ export default class PlotterStudio extends PureComponent {
             onPenUp={this.handlePenUp}
             onPenDown={this.handlePenDown}
             onHome={() => controller.command('homing')}
-            onUnlock={() => controller.command('unlock')}
+            onUnlock={this.handleUnlock}
             onFeedHold={() => controller.command('feedhold')}
             onResume={() => controller.command('cyclestart')}
-            onStopJob={() => controller.command('gcode:stop', { force: true })}
-            onSoftReset={() => controller.command('reset')}
-            onSendRawCommand={(cmd) => controller.writeln(cmd)}
+            onStopJob={this.handleStopPlot}
+            onSoftReset={this.handleSoftReset}
+            onSendRawCommand={this.handleSendRawCommand}
             onInjectSimError={() => controller.command('sim:inject-error', 20)}
             onInjectSimDisconnect={() => controller.command('sim:inject-disconnect')}
             onExportLogsCsv={() => downloadTextFile('serial-diagnostics.csv', exportLogsToCsv(serialLogs), 'text/csv')}

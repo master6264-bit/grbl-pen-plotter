@@ -19,7 +19,6 @@ import Workflow, {
   WORKFLOW_STATE_PAUSED,
   WORKFLOW_STATE_RUNNING
 } from '../../lib/Workflow';
-import delay from '../../lib/delay';
 import evaluateAssignmentExpression from '../../lib/evaluate-assignment-expression';
 import x from '../../lib/json-stringify';
 import logger from '../../lib/logger';
@@ -77,16 +76,22 @@ class GrblController {
 
     connectionEventListener = {
       data: (data) => {
+        if (this.destroyed || !this.runner) {
+          return;
+        }
         log.silly(`< ${data}`);
         this.runner.parse('' + data);
       },
       close: (err) => {
+        if (this.destroyed) {
+          return;
+        }
         this.ready = false;
         if (err) {
           log.warn(`Disconnected from serial port "${this.options.port}":`, err);
         }
 
-        this.close(err => {
+        this.close(() => {
           // Remove controller from store
           const port = this.options.port;
           store.unset(`controllers[${JSON.stringify(port)}]`);
@@ -96,6 +101,9 @@ class GrblController {
         }, { lost: true });
       },
       error: (err) => {
+        if (this.destroyed) {
+          return;
+        }
         this.ready = false;
         if (err) {
           log.error(`Unexpected error while reading/writing serial port "${this.options.port}":`, err);
@@ -110,11 +118,20 @@ class GrblController {
 
     initialized = false;
 
+    destroyed = false;
+
     state = {};
 
     settings = {};
 
     queryTimer = null;
+
+    // Tracked async delay timers and pending open settlements for safe teardown.
+    pendingDelayTimers = new Set();
+
+    pendingDelayResolvers = new Map();
+
+    pendingOpenCallbacks = new Set();
 
     // Throttled queries must be canceled during teardown.
     throttledQueryActivity = null;
@@ -196,6 +213,9 @@ class GrblController {
         baudRate: baudrate,
         rtscts: rtscts,
         writeFilter: (data) => {
+          if (this.destroyed || !this.runner) {
+            return data;
+          }
           const line = data.trim();
 
           if (!line) {
@@ -229,6 +249,9 @@ class GrblController {
 
       // Event Trigger
       this.event = new EventTrigger((event, trigger, commands) => {
+        if (this.destroyed) {
+          return;
+        }
         log.debug(`EventTrigger: event="${event}", trigger="${trigger}", commands="${commands}"`);
         if (trigger === 'system') {
           taskRunner.run(commands);
@@ -240,6 +263,9 @@ class GrblController {
       // Feeder
       this.feeder = new Feeder({
         dataFilter: (line, context) => {
+          if (this.destroyed || !this.runner || !this.feeder || !this.sender || !this.messageSlot) {
+            return '';
+          }
           const originalLine = line;
           line = line.trim();
           context = this.populateContext(context);
@@ -343,8 +369,10 @@ class GrblController {
         }
       });
       this.feeder.on('data', (line = '', context = {}) => {
-        if (this.isClose()) {
-          log.error(`Serial port "${this.options.port}" is not accessible`);
+        if (this.destroyed || this.isClose()) {
+          if (!this.destroyed) {
+            log.error(`Serial port "${this.options.port}" is not accessible`);
+          }
           return;
         }
 
@@ -375,6 +403,9 @@ class GrblController {
         // Deduct the buffer size to prevent from buffer overrun
         bufferSize: (128 - 8), // The default buffer size is 128 bytes
         dataFilter: (line, context) => {
+          if (this.destroyed || !this.runner || !this.sender || !this.workflow || !this.event || !this.messageSlot) {
+            return '';
+          }
           const originalLine = line;
           const { sent, received } = this.sender.state;
           line = line.trim();
@@ -483,8 +514,10 @@ class GrblController {
         }
       });
       this.sender.on('data', (line = '', context = {}) => {
-        if (this.isClose()) {
-          log.error(`Serial port "${this.options.port}" is not accessible`);
+        if (this.destroyed || this.isClose()) {
+          if (!this.destroyed) {
+            log.error(`Serial port "${this.options.port}" is not accessible`);
+          }
           return;
         }
 
@@ -505,23 +538,38 @@ class GrblController {
       this.sender.on('hold', noop);
       this.sender.on('unhold', noop);
       this.sender.on('start', (startTime) => {
+        if (this.destroyed) {
+          return;
+        }
         this.actionTime.senderFinishTime = 0;
       });
       this.sender.on('end', (finishTime) => {
+        if (this.destroyed) {
+          return;
+        }
         this.actionTime.senderFinishTime = finishTime;
       });
 
       // Workflow
       this.workflow = new Workflow();
       this.workflow.on('start', (...args) => {
+        if (this.destroyed || !this.workflow || !this.sender) {
+          return;
+        }
         this.emit('workflow:state', this.workflow.state);
         this.sender.rewind();
       });
       this.workflow.on('stop', (...args) => {
+        if (this.destroyed || !this.workflow || !this.sender) {
+          return;
+        }
         this.emit('workflow:state', this.workflow.state);
         this.sender.rewind();
       });
       this.workflow.on('pause', (...args) => {
+        if (this.destroyed || !this.workflow || !this.sender) {
+          return;
+        }
         this.emit('workflow:state', this.workflow.state);
 
         if (args.length > 0) {
@@ -532,6 +580,9 @@ class GrblController {
         }
       });
       this.workflow.on('resume', (...args) => {
+        if (this.destroyed || !this.workflow || !this.feeder || !this.sender) {
+          return;
+        }
         this.emit('workflow:state', this.workflow.state);
 
         // Reset feeder prior to resume program execution
@@ -548,6 +599,9 @@ class GrblController {
       this.runner.on('raw', noop);
 
       this.runner.on('status', (res) => {
+        if (this.destroyed || !this.workflow || !this.sender) {
+          return;
+        }
         /**
          * Handle the scenario where a startup message is not received during UART communication.
          * A status query (?) will be issued in the `throttledQueryActivity` function.
@@ -601,6 +655,9 @@ class GrblController {
       });
 
       this.runner.on('ok', (res) => {
+        if (this.destroyed || !this.sender || !this.workflow || !this.feeder) {
+          return;
+        }
         if (this.actionMask.queryParserState.reply) {
           if (this.actionMask.replyParserState) {
             this.actionMask.replyParserState = false;
@@ -641,6 +698,9 @@ class GrblController {
       });
 
       this.runner.on('error', (res) => {
+        if (this.destroyed || !this.sender || !this.workflow || !this.feeder) {
+          return;
+        }
         const code = Number(res.message) || undefined;
         const error = _.find(GRBL_ERRORS, { code: code });
 
@@ -693,6 +753,9 @@ class GrblController {
       });
 
       this.runner.on('alarm', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         const code = Number(res.message) || undefined;
         const alarm = _.find(GRBL_ALARMS, { code: code });
 
@@ -706,6 +769,9 @@ class GrblController {
       });
 
       this.runner.on('parserstate', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         this.actionMask.queryParserState.state = false;
         this.actionMask.queryParserState.reply = true;
 
@@ -715,6 +781,9 @@ class GrblController {
       });
 
       this.runner.on('parameters', (res) => {
+        if (this.destroyed || !this.runner) {
+          return;
+        }
         this.emit('serialport:read', res.raw);
 
         const { name, value } = res;
@@ -826,10 +895,16 @@ class GrblController {
       });
 
       this.runner.on('feedback', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         this.emit('serialport:read', res.raw);
       });
 
       this.runner.on('settings', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         const setting = _.find(GRBL_SETTINGS, { setting: res.name });
 
         if (!res.message && setting) {
@@ -842,6 +917,9 @@ class GrblController {
       });
 
       this.runner.on('startup', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         this.emit('serialport:read', res.raw);
 
         if (!this.ready) {
@@ -862,12 +940,15 @@ class GrblController {
       });
 
       this.runner.on('others', (res) => {
+        if (this.destroyed) {
+          return;
+        }
         this.emit('serialport:read', res.raw);
       });
 
       // Restrict the function to execute once within the specified time interval, occurring only on the trailing edge of the timeout.
       this.throttledQueryActivity = _.throttle(() => {
-        if (this.isOpen()) {
+        if (!this.destroyed && this.isOpen()) {
           this.connection.write('?');
         }
       }, 2000, {
@@ -879,6 +960,9 @@ class GrblController {
       });
 
       const queryStatusReport = () => {
+        if (this.destroyed) {
+          return;
+        }
         // Check the ready flag
         if (!(this.ready)) {
           return;
@@ -911,6 +995,9 @@ class GrblController {
       };
 
       this.throttledQueryParserState = _.throttle(() => {
+        if (this.destroyed || !this.workflow || !this.runner) {
+          return;
+        }
         // Check the ready flag
         if (!(this.ready)) {
           return;
@@ -950,8 +1037,8 @@ class GrblController {
       }, 500);
 
       this.queryTimer = setInterval(() => {
-        if (this.isClose()) {
-          // Serial port is closed
+        if (this.destroyed || this.isClose() || !this.feeder || !this.sender || !this.runner) {
+          // Serial port is closed or controller destroyed
           return;
         }
 
@@ -1018,13 +1105,76 @@ class GrblController {
       }, 250);
     }
 
+    waitDelay(ms) {
+      if (this.destroyed) {
+        return Promise.resolve(false);
+      }
+
+      return new Promise((resolve) => {
+        let timer = null;
+        const settle = (completed) => {
+          if (timer !== null) {
+            this.pendingDelayTimers.delete(timer);
+            this.pendingDelayResolvers.delete(timer);
+          }
+          resolve(completed);
+        };
+        timer = setTimeout(() => settle(true), ms);
+        this.pendingDelayTimers.add(timer);
+        this.pendingDelayResolvers.set(timer, () => {
+          clearTimeout(timer);
+          settle(false);
+        });
+      });
+    }
+
+    clearPendingDelays() {
+      const cancels = Array.from(this.pendingDelayResolvers.values());
+      this.pendingDelayResolvers.clear();
+      cancels.forEach((cancel) => {
+        try {
+          cancel();
+        } catch (err) {
+          log.error('Error clearing pending delay timer:', err);
+        }
+      });
+
+      for (const timer of this.pendingDelayTimers) {
+        clearTimeout(timer);
+      }
+      this.pendingDelayTimers.clear();
+    }
+
+    detachConnectionEventListeners(conn = this.connection) {
+      if (!conn) {
+        return;
+      }
+      let detach = null;
+      if (typeof conn.removeListener === 'function') {
+        detach = conn.removeListener.bind(conn);
+      } else if (typeof conn.off === 'function') {
+        detach = conn.off.bind(conn);
+      }
+      if (detach) {
+        detach('data', this.connectionEventListener.data);
+        detach('close', this.connectionEventListener.close);
+        detach('error', this.connectionEventListener.error);
+      }
+    }
+
     async initController() {
+      if (this.destroyed) {
+        return;
+      }
       // https://github.com/cncjs/cncjs/issues/206
       // $13=0 (report in mm)
       // $13=1 (report in inches)
       this.writeln('$$');
 
-      await delay(50);
+      await this.waitDelay(50);
+      if (this.destroyed || !this.event) {
+        return;
+      }
       this.event.trigger('controller:ready');
     }
 
@@ -1123,50 +1273,157 @@ class GrblController {
     }
 
     destroy() {
-      if (this.queryTimer) {
-        clearInterval(this.queryTimer);
+      if (this.destroyed) {
+        return;
+      }
+      this.destroyed = true;
+      this.ready = false;
+      this.initialized = false;
+
+      try {
+        if (this.queryTimer) {
+          clearInterval(this.queryTimer);
+          this.queryTimer = null;
+        }
+      } catch (err) {
+        log.error('Error clearing queryTimer:', err);
         this.queryTimer = null;
       }
 
-      if (this.throttledQueryActivity) {
-        this.throttledQueryActivity.cancel();
-        this.throttledQueryActivity = null;
+      try {
+        if (this.throttledQueryActivity && typeof this.throttledQueryActivity.cancel === 'function') {
+          this.throttledQueryActivity.cancel();
+        }
+      } catch (err) {
+        log.error('Error canceling throttledQueryActivity:', err);
+      }
+      this.throttledQueryActivity = null;
+
+      try {
+        if (this.throttledQueryParserState && typeof this.throttledQueryParserState.cancel === 'function') {
+          this.throttledQueryParserState.cancel();
+        }
+      } catch (err) {
+        log.error('Error canceling throttledQueryParserState:', err);
+      }
+      this.throttledQueryParserState = null;
+
+      try {
+        this.clearPendingDelays();
+      } catch (err) {
+        log.error('Error clearing pending delays:', err);
       }
 
-      if (this.throttledQueryParserState) {
-        this.throttledQueryParserState.cancel();
-        this.throttledQueryParserState = null;
+      try {
+        const pendingOpens = Array.from(this.pendingOpenCallbacks);
+        this.pendingOpenCallbacks.clear();
+        pendingOpens.forEach((settle) => {
+          try {
+            settle(new Error('Controller destroyed'));
+          } catch (err) {
+            log.error('Error settling pending open callback:', err);
+          }
+        });
+      } catch (err) {
+        log.error('Error clearing pending open callbacks:', err);
       }
 
-      if (this.runner) {
-        this.runner.removeAllListeners();
+      const conn = this.connection;
+      this.connection = null;
+      if (conn) {
+        try {
+          this.detachConnectionEventListeners(conn);
+        } catch (err) {
+          log.error('Error detaching connection event listeners:', err);
+        }
+        try {
+          if (typeof conn.removeAllListeners === 'function') {
+            conn.removeAllListeners();
+          }
+        } catch (err) {
+          log.error('Error removing connection listeners:', err);
+        }
+        try {
+          if (typeof conn.destroy === 'function') {
+            conn.destroy();
+          } else if (typeof conn.close === 'function' && conn.isOpen) {
+            conn.close(noop);
+          }
+        } catch (err) {
+          log.error('Error closing connection during destroy:', err);
+        }
+      }
+
+      try {
+        if (this.runner) {
+          if (typeof this.runner.removeAllListeners === 'function') {
+            this.runner.removeAllListeners();
+          }
+          this.runner = null;
+        }
+      } catch (err) {
+        log.error('Error cleaning up runner:', err);
         this.runner = null;
       }
 
-      this.sockets = {};
-
-      if (this.connection) {
-        this.connection = null;
-      }
-
-      if (this.messageSlot) {
-        this.messageSlot = null;
-      }
-
-      if (this.event) {
-        this.event = null;
-      }
-
-      if (this.feeder) {
+      try {
+        if (this.feeder) {
+          if (typeof this.feeder.removeAllListeners === 'function') {
+            this.feeder.removeAllListeners();
+          }
+          if (typeof this.feeder.reset === 'function') {
+            this.feeder.reset();
+          }
+          this.feeder = null;
+        }
+      } catch (err) {
+        log.error('Error cleaning up feeder:', err);
         this.feeder = null;
       }
 
-      if (this.sender) {
+      try {
+        if (this.sender) {
+          if (typeof this.sender.removeAllListeners === 'function') {
+            this.sender.removeAllListeners();
+          }
+          if (typeof this.sender.unload === 'function') {
+            this.sender.unload();
+          }
+          this.sender = null;
+        }
+      } catch (err) {
+        log.error('Error cleaning up sender:', err);
         this.sender = null;
       }
 
-      if (this.workflow) {
+      try {
+        if (this.workflow) {
+          if (typeof this.workflow.removeAllListeners === 'function') {
+            this.workflow.removeAllListeners();
+          }
+          if (typeof this.workflow.stop === 'function') {
+            this.workflow.stop();
+          }
+          this.workflow = null;
+        }
+      } catch (err) {
+        log.error('Error cleaning up workflow:', err);
         this.workflow = null;
+      }
+
+      try {
+        this.sockets = {};
+        this.messageSlot = null;
+        this.event = null;
+        this.probeState = {
+          probedPositions: [],
+          minZ: null,
+          maxZ: null,
+          probePoints: [],
+          config: null,
+        };
+      } catch (err) {
+        log.error('Error clearing controller state:', err);
       }
     }
 
@@ -1175,23 +1432,29 @@ class GrblController {
         port: this.options.port,
         baudrate: this.options.baudrate,
         rtscts: this.options.rtscts,
-        sockets: Object.keys(this.sockets),
+        sockets: Object.keys(this.sockets || {}),
         ready: this.ready,
         controller: {
           type: this.type,
           settings: this.settings,
           state: this.state
         },
-        feeder: this.feeder.toJSON(),
-        sender: this.sender.toJSON(),
+        feeder: this.feeder ? this.feeder.toJSON() : {},
+        sender: this.sender ? this.sender.toJSON() : {},
         workflow: {
-          state: this.workflow.state
+          state: this.workflow ? this.workflow.state : WORKFLOW_STATE_IDLE
         }
       };
     }
 
     open(callback = noop) {
+      const cb = (typeof callback === 'function') ? callback : noop;
       const { port, baudrate, pin } = this.options;
+
+      if (this.destroyed || !this.connection) {
+        cb(new Error('Controller destroyed'));
+        return;
+      }
 
       // Assertion check
       if (this.isOpen()) {
@@ -1199,15 +1462,34 @@ class GrblController {
         return;
       }
 
+      this.detachConnectionEventListeners();
       this.connection.on('data', this.connectionEventListener.data);
       this.connection.on('close', this.connectionEventListener.close);
       this.connection.on('error', this.connectionEventListener.error);
 
+      let settled = false;
+      const settle = (err) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        this.pendingOpenCallbacks.delete(settle);
+        cb(err);
+      };
+      this.pendingOpenCallbacks.add(settle);
+
       this.connection.open(async (err) => {
+        if (this.destroyed) {
+          this.detachConnectionEventListeners();
+          settle(new Error('Controller destroyed'));
+          return;
+        }
+
         if (err) {
           log.error(`Error opening serial port "${port}":`, err);
+          this.detachConnectionEventListeners();
           this.emit('serialport:error', { err: err, port: port });
-          callback(err); // notify error
+          settle(err); // notify error
           return;
         }
 
@@ -1228,12 +1510,39 @@ class GrblController {
           }
 
           if (setOptions) {
-            await delay(100);
-            await this.connection.port.set(setOptions);
-            await delay(100);
+            await this.waitDelay(100);
+            if (this.destroyed) {
+              settle(new Error('Controller destroyed'));
+              return;
+            }
+            if (!this.connection || !this.connection.isOpen) {
+              settle(new Error('Serial port closed'));
+              return;
+            }
+            if (this.connection.port && typeof this.connection.port.set === 'function') {
+              await this.connection.port.set(setOptions);
+              await this.waitDelay(100);
+              if (this.destroyed) {
+                settle(new Error('Controller destroyed'));
+                return;
+              }
+              if (!this.connection || !this.connection.isOpen) {
+                settle(new Error('Serial port closed'));
+                return;
+              }
+            }
           }
-        } catch (err) {
-          log.error('Failed to set control flags:', { err, port });
+        } catch (setErr) {
+          log.error('Failed to set control flags:', { err: setErr, port });
+        }
+
+        if (this.destroyed) {
+          settle(new Error('Controller destroyed'));
+          return;
+        }
+        if (!this.connection || !this.connection.isOpen) {
+          settle(new Error('Serial port closed'));
+          return;
         }
 
         this.emit('serialport:open', {
@@ -1244,36 +1553,48 @@ class GrblController {
         });
 
         // Emit a change event to all connected sockets
-        if (this.engine.io) {
+        if (this.engine && this.engine.io) {
           this.engine.io.emit('serialport:change', {
             port: port,
             inuse: true
           });
         }
 
-        callback(); // register controller
+        settle(); // register controller
+
+        if (this.destroyed) {
+          return;
+        }
 
         log.debug(`Connected to serial port "${port}"`);
 
-        this.workflow.stop();
+        if (this.workflow) {
+          this.workflow.stop();
+        }
 
         // Clear action values
         this.clearActionValues();
 
-        if (this.sender.state.gcode) {
+        if (this.sender && this.sender.state && this.sender.state.gcode) {
           // Unload G-code
           this.command('unload');
         }
       });
     }
 
-    close(callback, { lost = false } = {}) {
+    close(callback = noop, { lost = false } = {}) {
+      const cb = (typeof callback === 'function') ? callback : noop;
       const { port } = this.options;
+
+      if (this.destroyed) {
+        cb(null);
+        return;
+      }
 
       // Assertion check
       if (!this.connection) {
         const err = `Serial port "${port}" is not available`;
-        callback(new Error(err));
+        cb(new Error(err));
         return;
       }
 
@@ -1290,7 +1611,7 @@ class GrblController {
       });
 
       // Emit a change event to all connected sockets
-      if (this.engine.io) {
+      if (this.engine && this.engine.io) {
         this.engine.io.emit('serialport:change', {
           port: port,
           inuse: false
@@ -1298,16 +1619,22 @@ class GrblController {
       }
 
       if (this.isClose()) {
-        callback(null);
+        cb(null);
         return;
       }
 
-      this.connection.removeAllListeners();
-      this.connection.close(callback);
+      if (typeof this.connection.removeAllListeners === 'function') {
+        this.connection.removeAllListeners();
+      }
+      if (typeof this.connection.close === 'function') {
+        this.connection.close(cb);
+      } else {
+        cb(null);
+      }
     }
 
     isOpen() {
-      return this.connection && this.connection.isOpen;
+      return !this.destroyed && this.connection && this.connection.isOpen;
     }
 
     isClose() {
@@ -1315,6 +1642,9 @@ class GrblController {
     }
 
     addConnection(socket) {
+      if (this.destroyed) {
+        return;
+      }
       if (!socket) {
         log.error('The socket parameter is not specified');
         return;
@@ -1364,6 +1694,9 @@ class GrblController {
     }
 
     removeConnection(socket) {
+      if (this.destroyed) {
+        return;
+      }
       if (!socket) {
         log.error('The socket parameter is not specified');
         return;
@@ -1375,13 +1708,21 @@ class GrblController {
     }
 
     emit(eventName, ...args) {
+      if (this.destroyed || !this.sockets) {
+        return;
+      }
       Object.keys(this.sockets).forEach(id => {
         const socket = this.sockets[id];
-        socket.emit(eventName, ...args);
+        if (socket && typeof socket.emit === 'function') {
+          socket.emit(eventName, ...args);
+        }
       });
     }
 
     command(cmd, ...args) {
+      if (this.destroyed) {
+        return;
+      }
       const handler = {
         'gcode:load': () => {
           let [name, gcode, context = {}, callback = noop] = args;
@@ -1455,7 +1796,10 @@ class GrblController {
               this.write('!'); // hold
             }
 
-            await delay(500); // delay 500ms
+            await this.waitDelay(500); // delay 500ms
+            if (this.destroyed) {
+              return;
+            }
 
             activeState = _.get(this.state, 'status.activeState', '');
             if (activeState === GRBL_ACTIVE_STATE_HOLD) {
@@ -1535,7 +1879,8 @@ class GrblController {
           // https://github.com/gnea/grbl/blob/master/doc/markdown/jogging.md
           this.write('\x85');
         },
-        'sim:inject-error': (code = 20) => {
+        'sim:inject-error': () => {
+          const [code = 20] = args;
           if (this.connection && typeof this.connection.injectNextError === 'function') {
             this.connection.injectNextError(code);
           }
@@ -1688,6 +2033,9 @@ class GrblController {
           const context = {}; // empty context
 
           monitor.readFile(file, (err, data) => {
+            if (this.destroyed) {
+              return;
+            }
             if (err) {
               callback(err);
               return;
@@ -1920,6 +2268,9 @@ class GrblController {
 
           try {
             const data = await fsp.readFile(filepath, 'utf8');
+            if (this.destroyed) {
+              return;
+            }
             const lines = data.split('\n').filter(line => line.trim().length > 0);
 
             const probedPositions = [];
@@ -2006,8 +2357,10 @@ class GrblController {
 
     write(data, context) {
       // Assertion check
-      if (this.isClose()) {
-        log.error(`Serial port "${this.options.port}" is not accessible`);
+      if (this.destroyed || this.isClose()) {
+        if (!this.destroyed) {
+          log.error(`Serial port "${this.options.port}" is not accessible`);
+        }
         return;
       }
 
@@ -2024,6 +2377,9 @@ class GrblController {
     }
 
     writeln(data, context) {
+      if (this.destroyed) {
+        return;
+      }
       // https://github.com/gnea/grbl/blob/master/doc/markdown/commands.md#grbl-v11-realtime-commands
       const isASCIIRealtimeCommand = _.includes(GRBL_REALTIME_COMMANDS, data);
       const isExtendedASCIIRealtimeCommand = String(data).match(/[\x80-\xff]/);

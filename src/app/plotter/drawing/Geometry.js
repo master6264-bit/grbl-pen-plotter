@@ -29,10 +29,18 @@ export function computeBounds(polylines) {
   for (const poly of polylines) {
     for (const pt of poly) {
       hasPoints = true;
-      if (pt.x < minX) minX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y > maxY) maxY = pt.y;
+      if (pt.x < minX) {
+        minX = pt.x;
+      }
+      if (pt.y < minY) {
+        minY = pt.y;
+      }
+      if (pt.x > maxX) {
+        maxX = pt.x;
+      }
+      if (pt.y > maxY) {
+        maxY = pt.y;
+      }
     }
   }
 

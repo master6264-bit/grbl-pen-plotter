@@ -52,7 +52,9 @@ export function traceRasterImageData(imageData, {
   }
 
   const getPixel = (x, y) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return 0;
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return 0;
+    }
     return mask[y * width + x];
   };
 
@@ -60,11 +62,6 @@ export function traceRasterImageData(imageData, {
   const segments = [];
   for (let y = 0; y <= height; y++) {
     for (let x = 0; x <= width; x++) {
-      const tl = getPixel(x - 1, y - 1);
-      const tr = getPixel(x, y - 1);
-      const bl = getPixel(x - 1, y);
-      const br = getPixel(x, y);
-
       // Horizontal edge between (x, y) and (x+1, y)
       if (x < width) {
         const above = getPixel(x, y - 1);
@@ -81,10 +78,6 @@ export function traceRasterImageData(imageData, {
           segments.push([x, y, x, y + 1]);
         }
       }
-      void tl;
-      void tr;
-      void bl;
-      void br;
     }
   }
 
@@ -96,15 +89,21 @@ export function traceRasterImageData(imageData, {
   segments.forEach((seg, idx) => {
     const k1 = key(seg[0], seg[1]);
     const k2 = key(seg[2], seg[3]);
-    if (!adj.has(k1)) adj.set(k1, []);
-    if (!adj.has(k2)) adj.set(k2, []);
+    if (!adj.has(k1)) {
+      adj.set(k1, []);
+    }
+    if (!adj.has(k2)) {
+      adj.set(k2, []);
+    }
     adj.get(k1).push({ idx, nx: seg[2], ny: seg[3] });
     adj.get(k2).push({ idx, nx: seg[0], ny: seg[1] });
   });
 
   const pixelPolylines = [];
   for (let i = 0; i < segments.length; i++) {
-    if (used[i]) continue;
+    if (used[i]) {
+      continue;
+    }
     used[i] = 1;
     const seg = segments[i];
     const chain = [{ x: seg[0], y: seg[1] }, { x: seg[2], y: seg[3] }];
@@ -114,7 +113,9 @@ export function traceRasterImageData(imageData, {
     while (true) {
       const neighbors = adj.get(key(tail.x, tail.y)) || [];
       const next = neighbors.find((n) => !used[n.idx]);
-      if (!next) break;
+      if (!next) {
+        break;
+      }
       used[next.idx] = 1;
       tail = { x: next.nx, y: next.ny };
       chain.push(tail);
@@ -125,7 +126,9 @@ export function traceRasterImageData(imageData, {
     while (true) {
       const neighbors = adj.get(key(head.x, head.y)) || [];
       const prev = neighbors.find((n) => !used[n.idx]);
-      if (!prev) break;
+      if (!prev) {
+        break;
+      }
       used[prev.idx] = 1;
       head = { x: prev.nx, y: prev.ny };
       chain.unshift(head);

@@ -24,9 +24,13 @@ const UNIT_TO_MM = {
 };
 
 function parseLengthMm(val, fallback = 100) {
-  if (!val) return fallback;
+  if (!val) {
+    return fallback;
+  }
   const m = String(val).trim().match(/^([+-]?[\d.]+(?:e[+-]?\d+)?)\s*(mm|cm|in|pt|pc|px)?$/i);
-  if (!m) return fallback;
+  if (!m) {
+    return fallback;
+  }
   const num = parseFloat(m[1]);
   const unit = (m[2] || 'px').toLowerCase();
   return num * (UNIT_TO_MM[unit] || UNIT_TO_MM.px);
@@ -55,7 +59,9 @@ function multiplyMatrix(a, b) {
 
 function parseTransform(str) {
   let mat = [1, 0, 0, 1, 0, 0];
-  if (!str) return mat;
+  if (!str) {
+    return mat;
+  }
   const re = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g;
   let m;
   while ((m = re.exec(str)) !== null) {
@@ -92,7 +98,9 @@ function applyMatrix(pt, m) {
 
 function parsePointsList(str) {
   const nums = (str || '').trim().match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g);
-  if (!nums) return [];
+  if (!nums) {
+    return [];
+  }
   const pts = [];
   for (let i = 0; i + 1 < nums.length; i += 2) {
     pts.push({ x: parseFloat(nums[i]), y: parseFloat(nums[i + 1]) });
@@ -105,6 +113,9 @@ function parsePointsList(str) {
  * Implements W3C SVG 1.1 F.6.5/F.6.6 center parameterization.
  */
 function svgArcToPolyline(x1, y1, rxIn, ryIn, phiDeg, largeArcFlag, sweepFlag, x2, y2, segments = 24) {
+  if (![x1, y1, rxIn, ryIn, phiDeg, x2, y2].every(Number.isFinite)) {
+    return [];
+  }
   if (Math.hypot(x2 - x1, y2 - y1) < 1e-6) {
     return [];
   }
@@ -198,8 +209,32 @@ export function parseSvgPathData(d) {
   let lastCmd = '';
   let i = 0;
 
-  const nextNum = () => parseFloat(tokens[i++]);
   const isNum = () => i < tokens.length && !/^[a-zA-Z]$/.test(tokens[i]);
+  const nextNum = () => {
+    if (!isNum()) {
+      return NaN;
+    }
+    const val = parseFloat(tokens[i]);
+    i += 1;
+    return val;
+  };
+  const nextFlag = () => {
+    if (!isNum()) {
+      return null;
+    }
+    const tok = tokens[i];
+    if (tok === '0' || tok === '1') {
+      i += 1;
+      return tok === '1';
+    }
+    if (/^[01]/.test(tok)) {
+      tokens[i] = tok.slice(1);
+      return tok[0] === '1';
+    }
+    i += 1;
+    const val = parseFloat(tok);
+    return Number.isFinite(val) ? val !== 0 : null;
+  };
 
   const flush = () => {
     if (current.length >= 2) {
@@ -212,8 +247,12 @@ export function parseSvgPathData(d) {
     let cmd = tokens[i];
     if (/^[a-zA-Z]$/.test(cmd)) {
       i += 1;
+    } else if (lastCmd === 'M') {
+      cmd = 'L';
+    } else if (lastCmd === 'm') {
+      cmd = 'l';
     } else {
-      cmd = lastCmd === 'M' ? 'L' : lastCmd === 'm' ? 'l' : lastCmd;
+      cmd = lastCmd;
     }
 
     const rel = cmd === cmd.toLowerCase();
@@ -313,10 +352,19 @@ export function parseSvgPathData(d) {
         const rx = nextNum();
         const ry = nextNum();
         const xAxisRotation = nextNum();
-        const largeArcFlag = nextNum() !== 0;
-        const sweepFlag = nextNum() !== 0;
-        const nx = nextNum() + (rel ? x : 0);
-        const ny = nextNum() + (rel ? y : 0);
+        const largeArcFlag = nextFlag();
+        const sweepFlag = nextFlag();
+        const rawX = nextNum();
+        const rawY = nextNum();
+        if (
+          largeArcFlag === null ||
+          sweepFlag === null ||
+          ![rx, ry, xAxisRotation, rawX, rawY].every(Number.isFinite)
+        ) {
+          break;
+        }
+        const nx = rawX + (rel ? x : 0);
+        const ny = rawY + (rel ? y : 0);
         const pts = svgArcToPolyline(x, y, rx, ry, xAxisRotation, largeArcFlag, sweepFlag, nx, ny, 32);
         current.push(...pts);
         x = nx;
@@ -402,7 +450,9 @@ export function importSvgString(svgText, {
       ]];
     } else if (tag === 'polyline' && attrs.points) {
       const pts = parsePointsList(attrs.points);
-      if (pts.length >= 2) elemPolys = [pts];
+      if (pts.length >= 2) {
+        elemPolys = [pts];
+      }
     } else if (tag === 'polygon' && attrs.points) {
       const pts = parsePointsList(attrs.points);
       if (pts.length >= 2) {
@@ -427,13 +477,17 @@ export function importSvgString(svgText, {
       const cx = parseFloat(attrs.cx || 0);
       const cy = parseFloat(attrs.cy || 0);
       const r = parseFloat(attrs.r || 0);
-      if (r > 0) elemPolys = [approximateEllipse(cx, cy, r, r, 48)];
+      if (r > 0) {
+        elemPolys = [approximateEllipse(cx, cy, r, r, 48)];
+      }
     } else if (tag === 'ellipse') {
       const cx = parseFloat(attrs.cx || 0);
       const cy = parseFloat(attrs.cy || 0);
       const rx = parseFloat(attrs.rx || 0);
       const ry = parseFloat(attrs.ry || 0);
-      if (rx > 0 && ry > 0) elemPolys = [approximateEllipse(cx, cy, rx, ry, 48)];
+      if (rx > 0 && ry > 0) {
+        elemPolys = [approximateEllipse(cx, cy, rx, ry, 48)];
+      }
     }
 
     for (const poly of elemPolys) {

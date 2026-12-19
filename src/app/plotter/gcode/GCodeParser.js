@@ -33,7 +33,9 @@ export function parseGCodeForPreview(gcodeText, profileOrId = null) {
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const raw = lines[lineIndex].replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
-    if (!raw) continue;
+    if (!raw) {
+      continue;
+    }
 
     const words = raw.match(/[A-Z][+-]?(?:\d+\.?\d*|\.\d+)/gi) || [];
     const params = {};
@@ -44,11 +46,17 @@ export function parseGCodeForPreview(gcodeText, profileOrId = null) {
       const letter = w[0].toUpperCase();
       const val = parseFloat(w.slice(1));
       if (letter === 'G') {
-        if (val === 20) unitScale = 25.4;
-        else if (val === 21) unitScale = 1;
-        else if (val === 90) isAbsolute = true;
-        else if (val === 91) isAbsolute = false;
-        else gCode = val;
+        if (val === 20) {
+          unitScale = 25.4;
+        } else if (val === 21) {
+          unitScale = 1;
+        } else if (val === 90) {
+          isAbsolute = true;
+        } else if (val === 91) {
+          isAbsolute = false;
+        } else {
+          gCode = val;
+        }
       } else if (letter === 'M') {
         mCode = val;
       } else {
@@ -73,7 +81,9 @@ export function parseGCodeForPreview(gcodeText, profileOrId = null) {
       const nextDown = Math.abs(params.S - downS) <= Math.abs(params.S - upS);
       if (nextDown !== penDown) {
         penDown = nextDown;
-        if (!penDown) penLifts += 1;
+        if (!penDown) {
+          penLifts += 1;
+        }
         segments.push({
           lineIndex,
           type: penDown ? 'penDown' : 'penUp',
@@ -102,18 +112,31 @@ export function parseGCodeForPreview(gcodeText, profileOrId = null) {
     }
 
     const hasMotion = params.X != null || params.Y != null || params.Z != null;
-    if (!hasMotion) continue;
+    if (!hasMotion) {
+      continue;
+    }
 
-    const nx = params.X != null ? (isAbsolute ? params.X * unitScale : x + params.X * unitScale) : x;
-    const ny = params.Y != null ? (isAbsolute ? params.Y * unitScale : y + params.Y * unitScale) : y;
-    const nz = params.Z != null ? (isAbsolute ? params.Z * unitScale : z + params.Z * unitScale) : z;
+    let nx = x;
+    if (params.X != null) {
+      nx = isAbsolute ? params.X * unitScale : x + params.X * unitScale;
+    }
+    let ny = y;
+    if (params.Y != null) {
+      ny = isAbsolute ? params.Y * unitScale : y + params.Y * unitScale;
+    }
+    let nz = z;
+    if (params.Z != null) {
+      nz = isAbsolute ? params.Z * unitScale : z + params.Z * unitScale;
+    }
 
     // Z-axis pen state transition
     if (params.Z != null && profile.penMode !== PEN_MODES.SERVO_PWM) {
       const nextDown = nz <= (profile.penDownZ != null ? profile.penDownZ + 0.05 : 0.05);
       if (nextDown !== penDown) {
         penDown = nextDown;
-        if (!penDown) penLifts += 1;
+        if (!penDown) {
+          penLifts += 1;
+        }
         segments.push({
           lineIndex,
           type: penDown ? 'penDown' : 'penUp',
@@ -182,13 +205,18 @@ export function validateGCode(gcodeText) {
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i].replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
-    if (!raw || raw.startsWith('$') || raw === '%') continue;
+    if (!raw || raw.startsWith('$') || raw === '%') {
+      continue;
+    }
 
-    const words = raw.match(/[A-Z][+-]?(?:\d+\.?\d*|\.\d+)/gi) || [];
+    const words = raw.match(/[A-Z][+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|NaN|Infinity)\b/gi) || [];
     for (const w of words) {
       const letter = w[0].toUpperCase();
       const val = parseFloat(w.slice(1));
-      if (letter === 'G' && !SUPPORTED_G_CODES.has(val)) {
+      if (!Number.isFinite(val)) {
+        unsupportedCommands.push({ line: i + 1, command: w.toUpperCase() });
+        warnings.push(`Line ${i + 1}: Non-finite value in ${w.toUpperCase()}`);
+      } else if (letter === 'G' && !SUPPORTED_G_CODES.has(val)) {
         unsupportedCommands.push({ line: i + 1, command: w.toUpperCase() });
         warnings.push(`Line ${i + 1}: Unsupported GRBL G-code ${w.toUpperCase()}`);
       } else if (letter === 'M' && !SUPPORTED_M_CODES.has(val)) {

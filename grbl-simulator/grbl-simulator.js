@@ -78,6 +78,12 @@ class GrblSimulator {
 
     #motionState = getDefaultMotionState();
 
+    #destroyed = false;
+
+    #resetEpoch = 0;
+
+    #pendingTimers = new Set();
+
     // Event listeners
     #eventListeners = {
         'data': []
@@ -339,27 +345,84 @@ class GrblSimulator {
     }
 
     /**
+     * Schedule a tracked timeout that automatically unregisters on fire and is
+     * cleared on reset() or destroy().
+     * @param {function} fn - Callback to run
+     * @param {number} ms - Delay in milliseconds
+     * @returns {NodeJS.Timeout|null} Timer handle or null if destroyed
+     */
+    #scheduleTimer(fn, ms) {
+        if (this.#destroyed) {
+            return null;
+        }
+        const timer = setTimeout(() => {
+            this.#pendingTimers.delete(timer);
+            if (this.#destroyed) {
+                return;
+            }
+            fn();
+        }, ms);
+        this.#pendingTimers.add(timer);
+        return timer;
+    }
+
+    /**
+     * Clear all pending tracked timeout handles
+     */
+    #clearPendingTimers() {
+        for (const timer of this.#pendingTimers) {
+            clearTimeout(timer);
+        }
+        this.#pendingTimers.clear();
+    }
+
+    /**
      * Start the planner executor loop
      * This runs continuously to execute queued commands
      */
     startPlannerExecutor() {
+        if (this.#destroyed) {
+            return;
+        }
         this.plannerTimer = setInterval(() => {
             this.executePlannerQueue();
         }, 10); // Check every 10ms
     }
 
     /**
-     * Stop the planner executor loop
+     * Stop the planner executor loop and release all simulator resources
      */
     destroy() {
-        clearInterval(this.plannerTimer);
-        this.plannerTimer = null;
+        if (this.#destroyed) {
+            return;
+        }
+        this.#destroyed = true;
+        this.#resetEpoch += 1;
+
+        if (this.plannerTimer) {
+            clearInterval(this.plannerTimer);
+            this.plannerTimer = null;
+        }
+        this.#clearPendingTimers();
+
+        this.#waitingQueue = [];
+        this.#plannerBuffer.queue = [];
+        this.#plannerBuffer.executing = null;
+        this.#receiveBuffer.queue = [];
+        this.#receiveBuffer.used = 0;
+        this.#motionState = getDefaultMotionState();
+        this.#eventListeners = {
+            'data': []
+        };
     }
 
     /**
      * Execute commands from the planner queue
      */
     executePlannerQueue() {
+        if (this.#destroyed) {
+            return;
+        }
         // Debug logging (can be enabled with DEBUG_PLANNER env var)
         const debug = process.env.DEBUG_PLANNER === '1';
 
@@ -434,14 +497,22 @@ class GrblSimulator {
                 // Send response
                 if (typeof result === 'string') {
                     waiting.callback(result);
-                } else if (result && result.waitForPlannerEmpty) {
+                } else if (result && (result.waitForPlannerEmpty || result.isDwell)) {
                     // Handle dwell
+                    const epoch = this.#resetEpoch;
                     const waitForPlannerEmpty = () => {
+                        if (this.#destroyed || epoch !== this.#resetEpoch) {
+                            return;
+                        }
                         const plannerEmpty = this.#plannerBuffer.queue.length === 0 && !this.#motionState.active;
                         if (plannerEmpty) {
-                            setTimeout(() => waiting.callback('ok\r\n'), result.duration);
+                            this.#scheduleTimer(() => {
+                                if (!this.#destroyed && epoch === this.#resetEpoch) {
+                                    waiting.callback('ok\r\n');
+                                }
+                            }, result.duration);
                         } else {
-                            setTimeout(waitForPlannerEmpty, 10);
+                            this.#scheduleTimer(waitForPlannerEmpty, 10);
                         }
                     };
                     waitForPlannerEmpty();
@@ -508,16 +579,22 @@ class GrblSimulator {
             callback(result);
         } else if (result && result.isDwell) {
             // G4 Dwell: Wait for planner to empty, then delay, then send ok
+            const epoch = this.#resetEpoch;
             const waitForPlannerEmpty = () => {
+                if (this.#destroyed || epoch !== this.#resetEpoch) {
+                    return;
+                }
                 const plannerEmpty = this.#plannerBuffer.queue.length === 0 && !this.#motionState.active;
                 if (plannerEmpty) {
                     // Planner empty - now dwell for specified duration
-                    setTimeout(() => {
-                        callback('ok\r\n');
+                    this.#scheduleTimer(() => {
+                        if (!this.#destroyed && epoch === this.#resetEpoch) {
+                            callback('ok\r\n');
+                        }
                     }, result.duration);
                 } else {
                     // Planner still has commands - wait and check again
-                    setTimeout(waitForPlannerEmpty, 10);
+                    this.#scheduleTimer(waitForPlannerEmpty, 10);
                 }
             };
             waitForPlannerEmpty();
@@ -1974,6 +2051,9 @@ class GrblSimulator {
      * @returns {string} Response to send to client
      */
     reset() {
+        this.#resetEpoch += 1;
+        this.#clearPendingTimers();
+
         // Check if reset during motion - triggers alarm
         const wasInMotion = this.#motionState.active || this.#plannerBuffer.queue.length > 0;
 
@@ -2072,6 +2152,9 @@ class GrblSimulator {
      * @param {function} listener - Event listener
      */
     on(event, listener) {
+        if (this.#destroyed) {
+            return;
+        }
         if (!this.#eventListeners[event]) {
             this.#eventListeners[event] = [];
         }
@@ -2084,6 +2167,9 @@ class GrblSimulator {
      * @param {*} data - Event data
      */
     emit(event, data) {
+        if (this.#destroyed) {
+            return;
+        }
         const listeners = this.#eventListeners[event] || [];
         listeners.forEach(listener => listener(data));
     }

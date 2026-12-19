@@ -5,7 +5,7 @@
  * ControllerProfile for pen-up / pen-down abstraction.
  */
 
-import { computeBounds, distance, polylineLength } from '../drawing/Geometry';
+import { computeBounds, distance } from '../drawing/Geometry';
 import { objectToPolylines } from '../drawing/DocumentModel';
 import { getEndGCode, getPenDownGCode, getPenUpGCode, getProfileById } from '../profiles/ControllerProfile';
 import { mergeConnectedPolylines, optimizePathOrder, validateWorkAreaBounds } from './PathOptimizer';
@@ -47,7 +47,7 @@ export function generateGCode(doc, profileOverride = null) {
 
   // 3. Emit G-code
   const lines = [
-    `; GRBL Pen Plotter G-Code`,
+    '; GRBL Pen Plotter G-Code',
     `; Project: ${doc.name || 'Untitled'}`,
     `; Profile: ${profile.name} (${profile.id})`,
     `; Pen Mode: ${profile.penMode} | Up: ${profile.penUpCommand} | Down: ${profile.penDownCommand}`,

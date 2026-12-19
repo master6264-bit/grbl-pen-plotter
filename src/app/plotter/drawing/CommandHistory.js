@@ -11,7 +11,9 @@ export class CommandHistory {
   }
 
   push(nextState) {
-    if (nextState === this.present) return this.present;
+    if (nextState === this.present) {
+      return this.present;
+    }
     this.past.push(this.present);
     if (this.past.length > this.maxDepth) {
       this.past.shift();
@@ -30,14 +32,18 @@ export class CommandHistory {
   }
 
   undo() {
-    if (!this.canUndo()) return this.present;
+    if (!this.canUndo()) {
+      return this.present;
+    }
     this.future.unshift(this.present);
     this.present = this.past.pop();
     return this.present;
   }
 
   redo() {
-    if (!this.canRedo()) return this.present;
+    if (!this.canRedo()) {
+      return this.present;
+    }
     this.past.push(this.present);
     this.present = this.future.shift();
     return this.present;

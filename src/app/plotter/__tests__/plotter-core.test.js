@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import {
   createDefaultDocument,
   addObject,
@@ -12,7 +13,7 @@ import { importSvgString } from 'app/plotter/importers/SvgImporter';
 import { traceRasterImageData } from 'app/plotter/importers/RasterTracer';
 import { optimizePathOrder, mergeConnectedPolylines } from 'app/plotter/gcode/PathOptimizer';
 import { generateGCode } from 'app/plotter/gcode/GCodeGenerator';
-import { parseGCodeForPreview } from 'app/plotter/gcode/GCodeParser';
+import { parseGCodeForPreview, validateGCode } from 'app/plotter/gcode/GCodeParser';
 import { getProfileById } from 'app/plotter/profiles/ControllerProfile';
 import {
   serializeProject,
@@ -154,5 +155,27 @@ describe('Plotter Core Modules', () => {
     ]);
     expect(csv).toContain('timestamp,direction,message');
     expect(csv).toContain('G0 X10 Y10');
+  });
+
+  test('SvgImporter: parses compressed SVG elliptical arc flags without NaN coordinates', () => {
+    const svgWithSpace = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><path d="M 5 20 A 15 10 0 01 35 20" /></svg>';
+    const svgCompact = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><path d="M 5 20 A 15 10 0 0135 20" /></svg>';
+
+    for (const svg of [svgWithSpace, svgCompact]) {
+      const imported = importSvgString(svg, { fileName: 'compressed-arc.svg', targetWidthMm: 40 });
+      expect(imported.polylines.length).toBeGreaterThanOrEqual(1);
+      for (const poly of imported.polylines) {
+        expect(poly.length).toBeGreaterThan(2);
+        for (const pt of poly) {
+          expect(Number.isFinite(pt.x)).toBe(true);
+          expect(Number.isFinite(pt.y)).toBe(true);
+        }
+      }
+    }
+  });
+
+  test('GCodeParser.validateGCode: rejects NaN coordinates', () => {
+    const validation = validateGCode('G21\nG1 XNaN YNaN');
+    expect(validation.valid).toBe(false);
   });
 });

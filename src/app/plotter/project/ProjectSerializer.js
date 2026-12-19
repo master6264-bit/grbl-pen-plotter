@@ -43,7 +43,9 @@ export function exportDocumentToSvg(doc) {
   for (const obj of (doc.objects || [])) {
     const polylines = objectToPolylines(obj);
     for (const poly of polylines) {
-      if (poly.length < 2) continue;
+      if (poly.length < 2) {
+        continue;
+      }
       const d = poly
         .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(3)} ${(height - pt.y).toFixed(3)}`)
         .join(' ');
@@ -52,19 +54,21 @@ export function exportDocumentToSvg(doc) {
   }
 
   return [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
+    '<?xml version="1.0" encoding="UTF-8"?>',
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}">`,
     ...paths,
-    `</svg>`,
+    '</svg>',
   ].join('\n');
 }
 
 export function exportLogsToCsv(logs) {
   const header = 'timestamp,direction,message';
   const escape = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
-  const rows = (logs || []).map((entry) =>
-    [escape(entry.timestamp), escape(entry.direction), escape(entry.message)].join(',')
-  );
+  const rows = (logs || []).map((entry) => [
+    escape(entry.timestamp),
+    escape(entry.direction),
+    escape(entry.message),
+  ].join(','));
   return [header, ...rows].join('\n');
 }
 

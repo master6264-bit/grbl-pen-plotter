@@ -343,12 +343,17 @@ export default class InspectorPanel extends PureComponent {
               value={mdiInput}
               onChange={(e) => this.setState({ mdiInput: e.target.value })}
             />
-            <button type="button" className="gpp-btn" disabled={!isConnected} onClick={() => {
-              if (mdiInput.trim()) {
-                onSendRawCommand(mdiInput.trim());
-                this.setState({ mdiInput: '' });
-              }
-            }}>
+            <button
+              type="button"
+              className="gpp-btn"
+              disabled={!isConnected}
+              onClick={() => {
+                if (mdiInput.trim()) {
+                  onSendRawCommand(mdiInput.trim());
+                  this.setState({ mdiInput: '' });
+                }
+              }}
+            >
               Send
             </button>
           </form>

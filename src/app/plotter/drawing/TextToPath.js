@@ -83,9 +83,10 @@ export function textToPolylines(text, { x = 0, y = 0, fontSize = 12, letterSpaci
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
       const { glyph, scaleX, scaleY } = getGlyph(ch);
+      const originX = cursorX;
       for (const stroke of glyph.strokes) {
         const pts = stroke.map(([gx, gy]) => ({
-          x: cursorX + gx * scale * scaleX,
+          x: originX + gx * scale * scaleX,
           y: baselineY + gy * scale * scaleY,
         }));
         if (pts.length >= 2) {

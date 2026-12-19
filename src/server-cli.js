@@ -87,6 +87,9 @@ program.on('--help', () => {
 const normalizedArgv = ('' + process.argv[0]).indexOf(pkg.name) >= 0
   ? ['node', pkg.name, ...process.argv.slice(1)]
   : process.argv;
+if (isElectron()) {
+  program.allowUnknownOption(true);
+}
 if (normalizedArgv.length > 1) {
   program.parse(normalizedArgv);
 }

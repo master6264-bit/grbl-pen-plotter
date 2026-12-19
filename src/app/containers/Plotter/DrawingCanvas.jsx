@@ -16,6 +16,7 @@ export default class DrawingCanvas extends PureComponent {
     panStart: null,
     dragMode: null, // 'move' | 'marquee' | 'line' | 'polyline' | 'rect' | 'circle' | 'freehand'
     dragStartMm: null,
+    hasMoved: false,
     marqueeRect: null,
     draftPoints: [],
     draftRect: null,
@@ -33,9 +34,13 @@ export default class DrawingCanvas extends PureComponent {
 
   fitToWorkspace = () => {
     const { doc } = this.props;
-    if (!this.svgRef) return;
+    if (!this.svgRef) {
+ return;
+}
     const rect = this.svgRef.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!rect.width || !rect.height) {
+ return;
+}
     const pad = 52;
     const zx = (rect.width - pad * 2) / doc.workArea.width;
     const zy = (rect.height - pad * 2) / doc.workArea.height;
@@ -46,7 +51,9 @@ export default class DrawingCanvas extends PureComponent {
   };
 
   snapPoint = (pt) => {
-    if (!this.state.snapToGrid) return pt;
+    if (!this.state.snapToGrid) {
+ return pt;
+}
     const step = this.state.gridStepMm || 5;
     return {
       x: Math.round(pt.x / step) * step,
@@ -55,7 +62,9 @@ export default class DrawingCanvas extends PureComponent {
   };
 
   screenToMm = (clientX, clientY) => {
-    if (!this.svgRef) return { x: 0, y: 0 };
+    if (!this.svgRef) {
+ return { x: 0, y: 0 };
+}
     const rect = this.svgRef.getBoundingClientRect();
     const { zoom, panX, panY } = this.state;
     const { doc } = this.props;
@@ -73,7 +82,9 @@ export default class DrawingCanvas extends PureComponent {
 
   handleWheel = (e) => {
     e.preventDefault();
-    if (!this.svgRef) return;
+    if (!this.svgRef) {
+ return;
+}
     const rect = this.svgRef.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -93,7 +104,9 @@ export default class DrawingCanvas extends PureComponent {
     const { tool, doc, selectedIds, onSelectIds, onAddObject, onCursorMove } = this.props;
     const rawMm = this.screenToMm(e.clientX, e.clientY);
     const mm = this.snapPoint(rawMm);
-    if (onCursorMove) onCursorMove(mm);
+    if (onCursorMove) {
+ onCursorMove(mm);
+}
 
     if (e.button === 1 || tool === 'pan' || e.altKey) {
       this.setState({
@@ -116,10 +129,12 @@ export default class DrawingCanvas extends PureComponent {
           if (!selectedIds.includes(hit.id)) {
             onSelectIds([hit.id]);
           }
-          this.setState({ dragMode: 'move', dragStartMm: rawMm });
+          this.setState({ dragMode: 'move', dragStartMm: rawMm, hasMoved: false });
         }
       } else {
-        if (!e.shiftKey) onSelectIds([]);
+        if (!e.shiftKey) {
+ onSelectIds([]);
+}
         this.setState({
           dragMode: 'marquee',
           dragStartMm: rawMm,
@@ -163,7 +178,9 @@ export default class DrawingCanvas extends PureComponent {
     const rawMm = this.screenToMm(e.clientX, e.clientY);
     const mm = this.snapPoint(rawMm);
     this.setState({ cursorMm: mm });
-    if (this.props.onCursorMove) this.props.onCursorMove(mm);
+    if (this.props.onCursorMove) {
+ this.props.onCursorMove(mm);
+}
 
     if (this.state.isPanning && this.state.panStart) {
       const { x, y, panX, panY } = this.state.panStart;
@@ -175,14 +192,16 @@ export default class DrawingCanvas extends PureComponent {
     }
 
     const { dragMode, dragStartMm } = this.state;
-    if (!dragMode || !dragStartMm) return;
+    if (!dragMode || !dragStartMm) {
+ return;
+}
 
     if (dragMode === 'move') {
       const dx = rawMm.x - dragStartMm.x;
       const dy = rawMm.y - dragStartMm.y;
       if (Math.hypot(dx, dy) > 0.2) {
         this.props.onMoveSelected(dx, dy, false);
-        this.setState({ dragStartMm: rawMm });
+        this.setState({ dragStartMm: rawMm, hasMoved: true });
       }
     } else if (dragMode === 'marquee') {
       this.setState({
@@ -222,8 +241,10 @@ export default class DrawingCanvas extends PureComponent {
     const { doc, onAddObject, onCommitMove, onSelectIds } = this.props;
 
     if (dragMode === 'move') {
-      if (onCommitMove) onCommitMove();
-      this.setState({ dragMode: null, dragStartMm: null });
+      if (this.state.hasMoved && onCommitMove) {
+        onCommitMove();
+      }
+      this.setState({ dragMode: null, dragStartMm: null, hasMoved: false });
       return;
     }
 
@@ -284,7 +305,9 @@ export default class DrawingCanvas extends PureComponent {
   };
 
   renderGrid(width, height) {
-    if (!this.state.showGrid) return null;
+    if (!this.state.showGrid) {
+ return null;
+}
     const lines = [];
     for (let x = 0; x <= width; x += 10) {
       const major = x % 50 === 0;
@@ -322,8 +345,15 @@ export default class DrawingCanvas extends PureComponent {
     for (let x = 0; x <= width; x += 20) {
       ticks.push(
         <g key={`rx_${x}`}>
-          <line x1={x} y1={height} x2={x} y2={height + 2.5} stroke="#4b5563" strokeWidth={0.35} />
-          <text x={x} y={height + 6.5} fill="#686f7a" fontSize="3.4" textAnchor="middle" fontFamily="var(--gpp-font-mono)">{x}</text>
+          <line
+            x1={x} y1={height} x2={x}
+            y2={height + 2.5} stroke="#4b5563" strokeWidth={0.35}
+          />
+          <text
+            x={x} y={height + 6.5} fill="#686f7a"
+            fontSize="3.4" textAnchor="middle" fontFamily="var(--gpp-font-mono)"
+          >{x}
+          </text>
         </g>
       );
     }
@@ -331,8 +361,15 @@ export default class DrawingCanvas extends PureComponent {
       const sy = height - y;
       ticks.push(
         <g key={`ry_${y}`}>
-          <line x1={-2.5} y1={sy} x2={0} y2={sy} stroke="#4b5563" strokeWidth={0.35} />
-          <text x={-4} y={sy + 1.1} fill="#686f7a" fontSize="3.4" textAnchor="end" fontFamily="var(--gpp-font-mono)">{y}</text>
+          <line
+            x1={-2.5} y1={sy} x2={0}
+            y2={sy} stroke="#4b5563" strokeWidth={0.35}
+          />
+          <text
+            x={-4} y={sy + 1.1} fill="#686f7a"
+            fontSize="3.4" textAnchor="end" fontFamily="var(--gpp-font-mono)"
+          >{y}
+          </text>
         </g>
       );
     }
@@ -390,7 +427,9 @@ export default class DrawingCanvas extends PureComponent {
     return (
       <div className="gpp-canvas-wrap">
         <svg
-          ref={(el) => { this.svgRef = el; }}
+          ref={(el) => {
+ this.svgRef = el;
+}}
           className="gpp-canvas-svg"
           onWheel={this.handleWheel}
           onMouseDown={this.handleMouseDown}
@@ -400,16 +439,29 @@ export default class DrawingCanvas extends PureComponent {
         >
           <g transform={`translate(${panX}, ${panY}) scale(${zoom})`}>
             {/* Work Area Background */}
-            <rect x={0} y={0} width={width} height={height} fill="#121418" stroke="#3a404c" strokeWidth={0.5} />
+            <rect
+              x={0} y={0} width={width}
+              height={height} fill="#121418" stroke="#3a404c"
+              strokeWidth={0.5}
+            />
 
             {/* Millimeter Grid & Rulers */}
             {this.renderGrid(width, height)}
             {this.renderRulers(width, height)}
 
             {/* Origin Crosshair (0,0 at bottom-left) */}
-            <circle cx={0} cy={height} r={1.8} fill="#3b82f6" />
-            <line x1={0} y1={height} x2={12} y2={height} stroke="#ef4444" strokeWidth={0.6} />
-            <line x1={0} y1={height} x2={0} y2={height - 12} stroke="#10b981" strokeWidth={0.6} />
+            <circle
+              cx={0} cy={height} r={1.8}
+              fill="#3b82f6"
+            />
+            <line
+              x1={0} y1={height} x2={12}
+              y2={height} stroke="#ef4444" strokeWidth={0.6}
+            />
+            <line
+              x1={0} y1={height} x2={0}
+              y2={height - 12} stroke="#10b981" strokeWidth={0.6}
+            />
 
             {/* Document Objects */}
             {doc.objects.map((obj) => {
@@ -450,7 +502,10 @@ export default class DrawingCanvas extends PureComponent {
 
             {/* Draft Geometry */}
             {draftPoints.length >= 2 && (
-              <path d={toPathD(draftPoints)} fill="none" stroke="#38bdf8" strokeWidth={0.5} strokeDasharray="1.5 1" />
+              <path
+                d={toPathD(draftPoints)} fill="none" stroke="#38bdf8"
+                strokeWidth={0.5} strokeDasharray="1.5 1"
+              />
             )}
             {draftRect && (
               <rect
@@ -479,9 +534,18 @@ export default class DrawingCanvas extends PureComponent {
             {/* Live Machine Position Crosshair */}
             {machinePos && (
               <g transform={`translate(${machinePos.x}, ${height - machinePos.y})`}>
-                <circle cx={0} cy={0} r={2.5} fill="none" stroke="#10b981" strokeWidth={0.5} />
-                <line x1={-4} y1={0} x2={4} y2={0} stroke="#10b981" strokeWidth={0.4} />
-                <line x1={0} y1={-4} x2={0} y2={4} stroke="#10b981" strokeWidth={0.4} />
+                <circle
+                  cx={0} cy={0} r={2.5}
+                  fill="none" stroke="#10b981" strokeWidth={0.5}
+                />
+                <line
+                  x1={-4} y1={0} x2={4}
+                  y2={0} stroke="#10b981" strokeWidth={0.4}
+                />
+                <line
+                  x1={0} y1={-4} x2={0}
+                  y2={4} stroke="#10b981" strokeWidth={0.4}
+                />
               </g>
             )}
           </g>

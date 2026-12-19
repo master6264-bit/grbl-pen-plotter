@@ -8,7 +8,9 @@ import { distance } from '../drawing/Geometry';
  * Merge polylines whose endpoints meet within `toleranceMm`.
  */
 export function mergeConnectedPolylines(polylines, toleranceMm = 0.1) {
-  if (!polylines || polylines.length === 0) return [];
+  if (!polylines || polylines.length === 0) {
+    return [];
+  }
   const remaining = polylines.filter((p) => p && p.length >= 2).map((p) => p.slice());
   const merged = [];
 

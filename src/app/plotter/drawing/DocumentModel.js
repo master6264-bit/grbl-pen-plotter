@@ -97,9 +97,7 @@ export function objectToPolylines(obj) {
     case 'group':
     case 'svg':
     case 'raster': {
-      basePolylines = (obj.polylines || []).map((poly) =>
-        poly.map((p) => ({ x: p.x, y: p.y }))
-      );
+      basePolylines = (obj.polylines || []).map((poly) => poly.map((p) => ({ x: p.x, y: p.y })));
       break;
     }
     default:
@@ -156,7 +154,9 @@ export function updateObject(doc, id, updater) {
   return {
     ...doc,
     objects: doc.objects.map((o) => {
-      if (o.id !== id) return o;
+      if (o.id !== id) {
+        return o;
+      }
       return typeof updater === 'function' ? updater(o) : { ...o, ...updater };
     }),
     updatedAt: new Date().toISOString(),
@@ -212,7 +212,9 @@ export function moveObject(doc, id, dx, dy) {
 
 export function alignObjects(doc, ids, alignment) {
   const selected = doc.objects.filter((o) => ids.includes(o.id));
-  if (selected.length === 0) return doc;
+  if (selected.length === 0) {
+    return doc;
+  }
 
   const targetBounds = selected.length === 1
     ? { minX: 0, minY: 0, maxX: doc.workArea.width, maxY: doc.workArea.height, cx: doc.workArea.width / 2, cy: doc.workArea.height / 2 }

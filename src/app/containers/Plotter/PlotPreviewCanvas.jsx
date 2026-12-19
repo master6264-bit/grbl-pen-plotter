@@ -44,9 +44,13 @@ export default class PlotPreviewCanvas extends PureComponent {
 
   fitToWorkspace = () => {
     const { workArea } = this.props;
-    if (!this.svgRef) return;
+    if (!this.svgRef) {
+      return;
+    }
     const rect = this.svgRef.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!rect.width || !rect.height) {
+      return;
+    }
     const pad = 48;
     const zx = (rect.width - pad * 2) / workArea.width;
     const zy = (rect.height - pad * 2) / workArea.height;
@@ -80,7 +84,9 @@ export default class PlotPreviewCanvas extends PureComponent {
   };
 
   tickPlayback = () => {
-    if (!this.state.isPlaying) return;
+    if (!this.state.isPlaying) {
+      return;
+    }
     const now = performance.now();
     const dt = ((now - this.lastTick) / 1000) * this.state.playbackSpeed;
     this.lastTick = now;
@@ -99,10 +105,14 @@ export default class PlotPreviewCanvas extends PureComponent {
   stepSegment = (delta) => {
     this.stopPlayback();
     const segments = (this.props.preview && this.props.preview.segments) || [];
-    if (segments.length === 0) return;
+    if (segments.length === 0) {
+      return;
+    }
     const { currentTimeSec } = this.state;
     let idx = segments.findIndex((s) => s.endTimeSec > currentTimeSec);
-    if (idx < 0) idx = segments.length - 1;
+    if (idx < 0) {
+      idx = segments.length - 1;
+    }
     const targetIdx = Math.max(0, Math.min(segments.length - 1, idx + delta));
     this.setState({ currentTimeSec: segments[targetIdx].endTimeSec });
   };
@@ -110,12 +120,18 @@ export default class PlotPreviewCanvas extends PureComponent {
   getSimulatedHeadPosition() {
     const segments = (this.props.preview && this.props.preview.segments) || [];
     const t = this.state.currentTimeSec;
-    if (segments.length === 0) return { x: 0, y: 0, penDown: false };
+    if (segments.length === 0) {
+      return { x: 0, y: 0, penDown: false };
+    }
 
     let penDown = false;
     for (const seg of segments) {
-      if (seg.type === 'penDown' && seg.startTimeSec <= t) penDown = true;
-      if (seg.type === 'penUp' && seg.startTimeSec <= t) penDown = false;
+      if (seg.type === 'penDown' && seg.startTimeSec <= t) {
+        penDown = true;
+      }
+      if (seg.type === 'penUp' && seg.startTimeSec <= t) {
+        penDown = false;
+      }
       if (t >= seg.startTimeSec && t <= seg.endTimeSec) {
         const dur = seg.endTimeSec - seg.startTimeSec;
         const frac = dur > 1e-6 ? (t - seg.startTimeSec) / dur : 1;
@@ -132,7 +148,9 @@ export default class PlotPreviewCanvas extends PureComponent {
 
   handleWheel = (e) => {
     e.preventDefault();
-    if (!this.svgRef) return;
+    if (!this.svgRef) {
+      return;
+    }
     const rect = this.svgRef.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -152,7 +170,9 @@ export default class PlotPreviewCanvas extends PureComponent {
     const dx = seg.to.x - seg.from.x;
     const dy = -(seg.to.y - seg.from.y);
     const len = Math.hypot(dx, dy);
-    if (len < 6) return null;
+    if (len < 6) {
+      return null;
+    }
     const mx = (seg.from.x + seg.to.x) / 2;
     const my = height - (seg.from.y + seg.to.y) / 2;
     const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
@@ -179,12 +199,16 @@ export default class PlotPreviewCanvas extends PureComponent {
       <div className="gpp-canvas-wrap">
         <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
           <svg
-            ref={(el) => { this.svgRef = el; }}
+            ref={(el) => {
+              this.svgRef = el;
+            }}
             className="gpp-canvas-svg"
             onWheel={this.handleWheel}
             onMouseDown={(e) => this.setState({ isPanning: true, panStart: { x: e.clientX, y: e.clientY, panX, panY } })}
             onMouseMove={(e) => {
-              if (!this.state.isPanning || !this.state.panStart) return;
+              if (!this.state.isPanning || !this.state.panStart) {
+                return;
+              }
               this.setState({
                 panX: this.state.panStart.panX + (e.clientX - this.state.panStart.x),
                 panY: this.state.panStart.panY + (e.clientY - this.state.panStart.y),
@@ -197,10 +221,20 @@ export default class PlotPreviewCanvas extends PureComponent {
 
               {/* Rapid & Draw Segments */}
               {segments.map((seg, i) => {
-                if (seg.type !== 'rapid' && seg.type !== 'draw') return null;
-                if (seg.type === 'rapid' && !showRapids) return null;
+                if (seg.type !== 'rapid' && seg.type !== 'draw') {
+                  return null;
+                }
+                if (seg.type === 'rapid' && !showRapids) {
+                  return null;
+                }
                 const played = seg.startTimeSec <= currentTimeSec;
                 const isRapid = seg.type === 'rapid';
+                let segStroke = played ? '#38bdf8' : '#334155';
+                let segOpacity = played ? 1 : 0.55;
+                if (isRapid) {
+                  segStroke = '#f59e0b';
+                  segOpacity = 0.65;
+                }
                 return (
                   <g key={i}>
                     <line
@@ -208,10 +242,10 @@ export default class PlotPreviewCanvas extends PureComponent {
                       y1={height - seg.from.y}
                       x2={seg.to.x}
                       y2={height - seg.to.y}
-                      stroke={isRapid ? '#f59e0b' : (played ? '#38bdf8' : '#334155')}
+                      stroke={segStroke}
                       strokeWidth={isRapid ? 0.28 : 0.45}
                       strokeDasharray={isRapid ? '1.5 1.2' : undefined}
-                      opacity={isRapid ? 0.65 : (played ? 1 : 0.55)}
+                      opacity={segOpacity}
                     />
                     {showDirections && this.renderDirectionArrow(seg, height, `arr_${i}`)}
                   </g>
@@ -246,7 +280,7 @@ export default class PlotPreviewCanvas extends PureComponent {
           {segments.length === 0 && (
             <div className="gpp-empty-state">
               <h3>No G-Code Generated Yet</h3>
-              <p>Draw or import artwork, then click "Generate G-Code" in the top bar or Plot & G-Code tab to preview toolpaths.</p>
+              <p>Draw or import artwork, then click &quot;Generate G-Code&quot; in the top bar or Plot & G-Code tab to preview toolpaths.</p>
             </div>
           )}
 

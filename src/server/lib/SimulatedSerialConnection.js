@@ -24,6 +24,14 @@ class SimulatedSerialConnection extends EventEmitter {
 
   isOpenState = false;
 
+  destroyed = false;
+
+  sessionEpoch = 0;
+
+  pendingImmediates = new Set();
+
+  pendingTimers = new Set();
+
   buffer = '';
 
   lineBuffer = '';
@@ -58,6 +66,48 @@ class SimulatedSerialConnection extends EventEmitter {
     return JSON.stringify({ type: 'simulated', path: this.settings.path });
   }
 
+  scheduleImmediate(fn) {
+    if (this.destroyed) {
+      return null;
+    }
+    const id = setImmediate(() => {
+      this.pendingImmediates.delete(id);
+      if (this.destroyed) {
+        return;
+      }
+      fn();
+    });
+    this.pendingImmediates.add(id);
+    return id;
+  }
+
+  scheduleTimer(fn, ms) {
+    if (this.destroyed) {
+      return null;
+    }
+    const id = setTimeout(() => {
+      this.pendingTimers.delete(id);
+      if (this.destroyed) {
+        return;
+      }
+      fn();
+    }, ms);
+    this.pendingTimers.add(id);
+    return id;
+  }
+
+  clearPendingAsync() {
+    for (const id of this.pendingImmediates) {
+      clearImmediate(id);
+    }
+    this.pendingImmediates.clear();
+
+    for (const id of this.pendingTimers) {
+      clearTimeout(id);
+    }
+    this.pendingTimers.clear();
+  }
+
   emitLines(chunk) {
     this.lineBuffer += String(chunk || '');
     const parts = this.lineBuffer.split(/\r?\n/);
@@ -71,10 +121,22 @@ class SimulatedSerialConnection extends EventEmitter {
   }
 
   open(callback) {
-    if (this.isOpenState) {
-      if (typeof callback === 'function') callback(null);
+    if (this.destroyed) {
+      if (typeof callback === 'function') {
+        callback(new Error('Simulated serial connection destroyed'));
+      }
       return;
     }
+
+    if (this.isOpenState) {
+      if (typeof callback === 'function') {
+        callback(null);
+      }
+      return;
+    }
+
+    this.sessionEpoch += 1;
+    const epoch = this.sessionEpoch;
 
     this.simulator = new GrblSimulator({
       // Pen-plotter friendly 200x200mm work area defaults
@@ -91,7 +153,7 @@ class SimulatedSerialConnection extends EventEmitter {
     this.isOpenState = true;
 
     this.simulator.on('data', (data) => {
-      if (this.isOpenState) {
+      if (this.isOpenState && !this.destroyed && epoch === this.sessionEpoch) {
         this.emitLines(data);
       }
     });
@@ -101,16 +163,23 @@ class SimulatedSerialConnection extends EventEmitter {
     }
 
     // Emit open and GRBL startup banner asynchronously like real serial hardware
-    setImmediate(() => {
-      if (!this.isOpenState) return;
+    this.scheduleImmediate(() => {
+      if (!this.isOpenState || this.destroyed || epoch !== this.sessionEpoch || !this.simulator) {
+        return;
+      }
       this.emit('open');
       this.emitLines(this.simulator.getStartupMessage());
     });
   }
 
   close(callback) {
+    this.sessionEpoch += 1;
+    this.clearPendingAsync();
+
     if (!this.isOpenState) {
-      if (typeof callback === 'function') callback(null);
+      if (typeof callback === 'function') {
+        callback(null);
+      }
       return;
     }
     this.isOpenState = false;
@@ -120,16 +189,39 @@ class SimulatedSerialConnection extends EventEmitter {
     this.simulator = null;
     this.buffer = '';
     this.lineBuffer = '';
+    this.nextErrorCode = null;
     this.emit('close', null);
     if (typeof callback === 'function') {
       callback(null);
     }
   }
 
+  destroy() {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.sessionEpoch += 1;
+    this.isOpenState = false;
+    this.clearPendingAsync();
+
+    if (this.simulator && typeof this.simulator.destroy === 'function') {
+      this.simulator.destroy();
+    }
+    this.simulator = null;
+    this.buffer = '';
+    this.lineBuffer = '';
+    this.nextErrorCode = null;
+    this.removeAllListeners();
+  }
+
   /**
    * Fault injection: force the next non-realtime command to return `error:<code>`.
    */
   injectNextError(code = 20) {
+    if (this.destroyed || !this.isOpenState) {
+      return;
+    }
     this.nextErrorCode = code;
   }
 
@@ -137,7 +229,11 @@ class SimulatedSerialConnection extends EventEmitter {
    * Fault injection: simulate an unexpected USB serial disconnection.
    */
   injectDisconnect() {
-    if (!this.isOpenState) return;
+    if (this.destroyed || !this.isOpenState) {
+      return;
+    }
+    this.sessionEpoch += 1;
+    this.clearPendingAsync();
     this.isOpenState = false;
     if (this.simulator && typeof this.simulator.destroy === 'function') {
       this.simulator.destroy();
@@ -145,20 +241,25 @@ class SimulatedSerialConnection extends EventEmitter {
     this.simulator = null;
     this.buffer = '';
     this.lineBuffer = '';
+    this.nextErrorCode = null;
     const err = new Error('Simulated USB serial disconnect');
     err.disconnected = true;
     this.emit('close', err);
   }
 
   write(data, context) {
-    if (!this.isOpenState || !this.simulator) {
+    if (this.destroyed || !this.isOpenState || !this.simulator) {
       return;
     }
 
+    const epoch = this.sessionEpoch;
     const filtered = this.writeFilter(data, context);
     const input = String(filtered || '');
 
     for (let i = 0; i < input.length; i++) {
+      if (this.destroyed || !this.isOpenState || epoch !== this.sessionEpoch || !this.simulator) {
+        break;
+      }
       const char = input[i];
       const code = char.charCodeAt(0);
       const isRealtime = char === '?' || char === '!' || char === '~' || char === '\x18' || (code >= 0x80 && code <= 0xFF);
@@ -178,14 +279,14 @@ class SimulatedSerialConnection extends EventEmitter {
           if (this.nextErrorCode != null) {
             const errCode = this.nextErrorCode;
             this.nextErrorCode = null;
-            setImmediate(() => {
-              if (this.isOpenState) {
+            this.scheduleImmediate(() => {
+              if (this.isOpenState && !this.destroyed && epoch === this.sessionEpoch) {
                 this.emitLines(`error:${errCode}\r\n`);
               }
             });
           } else {
             this.simulator.processLineAsync(line, (response) => {
-              if (this.isOpenState) {
+              if (this.isOpenState && !this.destroyed && epoch === this.sessionEpoch) {
                 this.emitLines(response);
               }
             });
