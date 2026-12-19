@@ -92,8 +92,8 @@
 // ---------------------------------------------------------------------------
 // Buffer & Queue Limits (sized for ATmega328P 2 KB SRAM)
 // ---------------------------------------------------------------------------
-#define SERIAL_LINE_BUF_SIZE 96
-#define MOTION_QUEUE_SIZE 8
+#define SERIAL_LINE_BUF_SIZE 80
+#define MOTION_QUEUE_SIZE 4
 
 // Motor safety lock: set to 0 for dry-run / simulation builds when no external
 // 5V motor power supply is connected. Set to 1 ONLY after external 5V PSU is verified.

@@ -8,14 +8,15 @@
 - **Third-party warning:** `LiquidCrystal_I2C.cpp:71` unused parameter `cols` (benign library warning).
 - **Generated artifact:** `firmware/grbl_3stepper_uno/build/grbl_3stepper_uno.ino.hex`
 
-## 2. ATmega328P Memory Report
-| Resource | Used | Maximum | Percentage | Remaining |
+## 2. ATmega328P Memory Report (Before → After SRAM Hardening)
+| Resource | Before | After | Maximum | Remaining |
 |---|---|---|---|---|
-| **Flash (Program Storage)** | `18,680` bytes | `32,256` bytes | **57%** | `13,576` bytes |
-| **SRAM (Dynamic Memory)** | `1,637` bytes | `2,048` bytes | **79%** | `411` bytes |
+| **Flash (Program Storage)** | `18,680` B (57%) | `18,754` B (**58%**) | `32,256` B | `13,502` B |
+| **SRAM (Dynamic Memory)** | `1,637` B (79%, warning) | `1,417` B (**69%**, no warning) | `2,048` B | **`631` B (+220 B recovered)** |
 
-> [!TIP]
-> Arduino IDE warns when static SRAM exceeds 75%. Future SRAM optimization can move string literals in `gcode_controller.cpp` to `PROGMEM` (`PSTR`/`snprintf_P`) and reduce `MOTION_QUEUE_SIZE` from `8` to `4` if stack headroom needs to be increased.
+Hardening changes:
+- Moved `snprintf` format strings in `gcode_controller.cpp` to Flash (`PROGMEM` / `snprintf_P` / `PSTR`).
+- Reduced `MOTION_QUEUE_SIZE` from `8` → `4` (4 queued moves) and `SERIAL_LINE_BUF_SIZE` from `96` → `80` (GRBL standard max line).
 
 ## 3. AVR Compatibility Fixes Applied
 1. **`config.h`:** Included `<Arduino.h>` under `#ifdef ARDUINO` (with host-test fallbacks `A0=14`, `A4=18`, `A5=19`) so pin constants resolve in all translation units.
