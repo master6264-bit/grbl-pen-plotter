@@ -61,11 +61,11 @@
     "ci-publish": "yarn build && changeset publish"
   },
   "build": {
-    "appId": "org.cncjs",
+    "appId": "org.grblpenplotter.app",
     "asar": false,
     "asarUnpack": [],
     "npmRebuild": false,
-    "productName": "CNCjs",
+    "productName": "GRBL Pen Plotter",
     "directories": {
       "buildResources": "electron-build",
       "output": "output",

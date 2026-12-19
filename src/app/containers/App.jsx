@@ -5,6 +5,7 @@ import Header from './Header';
 import Sidebar from './Sidebar';
 import Workspace from './Workspace';
 import Settings from './Settings';
+import PlotterStudio from './Plotter/PlotterStudio';
 import styles from './App.styl';
 
 class App extends PureComponent {
@@ -15,6 +16,7 @@ class App extends PureComponent {
     render() {
       const { location } = this.props;
       const accepted = ([
+        '/plotter',
         '/workspace',
         '/settings',
         '/settings/general',
@@ -31,7 +33,7 @@ class App extends PureComponent {
         return (
           <Redirect
             to={{
-              pathname: '/workspace',
+              pathname: '/plotter',
               state: {
                 from: location
               }
@@ -41,6 +43,10 @@ class App extends PureComponent {
       }
 
       trackPage(location.pathname);
+
+      if (location.pathname === '/plotter') {
+        return <PlotterStudio {...this.props} />;
+      }
 
       return (
         <div>

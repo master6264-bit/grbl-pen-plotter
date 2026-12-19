@@ -3,6 +3,10 @@ import noop from 'lodash/noop';
 import { SerialPort } from 'serialport';
 import socketIO from 'socket.io';
 import socketioJwt from 'socketio-jwt';
+import {
+  SIMULATED_PORT_MANUFACTURER,
+  SIMULATED_PORT_PATH,
+} from '../../lib/SimulatedSerialConnection';
 import EventTrigger from '../../lib/EventTrigger';
 import logger from '../../lib/logger';
 import settings from '../../config/settings';
@@ -217,6 +221,12 @@ class CNCEngine {
             .then(detectedPorts => {
               const configuredPorts = ensureArray(config.get('ports', []));
               const mergedPorts = mergePorts(detectedPorts, configuredPorts);
+              if (!mergedPorts.some((p) => p.path === SIMULATED_PORT_PATH)) {
+                mergedPorts.unshift({
+                  path: SIMULATED_PORT_PATH,
+                  manufacturer: SIMULATED_PORT_MANUFACTURER,
+                });
+              }
 
               const controllers = store.get('controllers', {});
               const portsInUse = Object.keys(controllers)

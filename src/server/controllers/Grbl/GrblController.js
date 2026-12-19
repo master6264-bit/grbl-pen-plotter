@@ -13,6 +13,7 @@ import Feeder from '../../lib/Feeder';
 import MessageSlot from '../../lib/MessageSlot';
 import Sender, { SP_TYPE_CHAR_COUNTING } from '../../lib/Sender';
 import SerialConnection from '../../lib/SerialConnection';
+import SimulatedSerialConnection, { SIMULATED_PORT_PATH } from '../../lib/SimulatedSerialConnection';
 import Workflow, {
   WORKFLOW_STATE_IDLE,
   WORKFLOW_STATE_PAUSED,
@@ -187,7 +188,10 @@ class GrblController {
       };
 
       // Connection
-      this.connection = new SerialConnection({
+      const ConnectionClass = (typeof port === 'string' && (port === SIMULATED_PORT_PATH || port.startsWith('sim://')))
+        ? SimulatedSerialConnection
+        : SerialConnection;
+      this.connection = new ConnectionClass({
         path: port,
         baudRate: baudrate,
         rtscts: rtscts,
@@ -1530,6 +1534,16 @@ class GrblController {
         'jogCancel': () => {
           // https://github.com/gnea/grbl/blob/master/doc/markdown/jogging.md
           this.write('\x85');
+        },
+        'sim:inject-error': (code = 20) => {
+          if (this.connection && typeof this.connection.injectNextError === 'function') {
+            this.connection.injectNextError(code);
+          }
+        },
+        'sim:inject-disconnect': () => {
+          if (this.connection && typeof this.connection.injectDisconnect === 'function') {
+            this.connection.injectDisconnect();
+          }
         },
         // Feed Overrides
         // @param {number} value The amount of percentage increase or decrease.
