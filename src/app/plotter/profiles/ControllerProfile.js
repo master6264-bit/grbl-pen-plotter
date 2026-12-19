@@ -12,8 +12,34 @@ export const PEN_MODES = Object.freeze({
 
 export const DEFAULT_CONTROLLER_PROFILES = Object.freeze([
   {
+    id: 'grbl-28byj48-3stepper',
+    name: 'Arduino Uno + 3× 28BYJ-48 (Stepper Z-Axis + LCD + Buzzer)',
+    firmware: 'GRBL 1.1h-3stepper (Unipolar 28BYJ-48 X/Y/Z)',
+    recommendedRepo: 'master6264-bit/grbl-pen-plotter (firmware/grbl_3stepper_uno)',
+    baudRate: 115200,
+    penMode: PEN_MODES.Z_AXIS,
+    penUpCommand: 'G0 Z5',
+    penDownCommand: 'G1 Z0 F300',
+    penUpZ: 5,
+    penDownZ: 0,
+    penUpDwellMs: 100,
+    penDownDwellMs: 100,
+    defaultFeedRate: 500,
+    defaultRapidRate: 800,
+    workArea: { width: 200, height: 200 },
+    homingSupported: false,
+    hasLcd: true,
+    hasBuzzer: true,
+    hardwareNotes: [
+      'Uses three 28BYJ-48 5V unipolar stepper motors with three ULN2003 driver boards (NO SG90 servo).',
+      'Pinout: X IN1-4 -> D2,D3,D4,D5; Y IN1-4 -> D6,D7,D8,D9; Z IN1-4 -> D10,D11,D12,D13; LCD I2C -> A4(SDA)/A5(SCL); Buzzer -> A0.',
+      'Power all three ULN2003 boards from a separate regulated 5V supply (2A min, 3A recommended) with common GND to Arduino Uno.',
+      'Calibrate $100 (X), $101 (Y), and $102 (Z) steps/mm before physical plotting. Do not energize motors until external 5V PSU is connected.',
+    ],
+  },
+  {
     id: 'grbl-28byj48-servo-z',
-    name: 'Arduino Uno + 28BYJ-48 + SG90 (Z-Axis Firmware)',
+    name: 'Arduino Uno + 28BYJ-48 + SG90 (Legacy Servo Z Profile)',
     firmware: 'GRBL 1.1 (Unipolar 28BYJ-48 + Servo Z)',
     recommendedRepo: 'ArcaEge/grbl-28byj-48-pen-plotter-servo',
     baudRate: 115200,
@@ -29,10 +55,9 @@ export const DEFAULT_CONTROLLER_PROFILES = Object.freeze([
     workArea: { width: 200, height: 200 },
     homingSupported: false,
     hardwareNotes: [
-      'Requires unipolar coil-sequencing GRBL fork (e.g. ArcaEge/grbl-28byj-48-pen-plotter-servo or ruizivo/GRBL-28byj-48-Servo). Standard stock GRBL expects step/dir drivers and will not drive ULN2003 boards directly.',
-      'Default pinout: X-axis IN1-4 -> D5, D4, D3, D2; Y-axis IN1-4 -> A3, A2, A1, A0; SG90 Servo signal -> D11.',
+      'Legacy profile for setups with an SG90 servo on the Z axis. For the 3× 28BYJ-48 hardware, use grbl-28byj48-3stepper instead.',
+      'Requires unipolar coil-sequencing GRBL fork (e.g. ArcaEge/grbl-28byj-48-pen-plotter-servo).',
       'Power ULN2003 boards and SG90 servo from an external regulated 5V supply with common GND to Arduino Uno.',
-      'Calibrate $100 (X steps/mm) and $101 (Y steps/mm) for your 28BYJ-48 gear reduction and belt/leadscrew pitch.',
     ],
   },
   {
