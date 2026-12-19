@@ -159,7 +159,7 @@ bool GCodeController::parseGCodeWord(const char* line, char letter, float& outVa
         if (*p == ';') break; // comment
         if (toupper((unsigned char)*p) == target) {
             char* endPtr = nullptr;
-            float val = strtof(p + 1, &endPtr);
+            float val = (float)strtod(p + 1, &endPtr);
             if (endPtr != p + 1) {
                 outValue = val;
                 return true;

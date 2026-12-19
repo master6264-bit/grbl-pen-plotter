@@ -31,15 +31,12 @@ public:
     }
 };
 
+// AVR-libc does not ship <new>; provide minimal placement-new for zero-heap LCD init.
+inline void* operator new(size_t, void* ptr) noexcept { return ptr; }
+
 class I2CLcdBackend : public DisplayBackend {
 public:
-    I2CLcdBackend() : _lcd(nullptr) {}
-    ~I2CLcdBackend() {
-        if (_lcd) {
-            delete _lcd;
-            _lcd = nullptr;
-        }
-    }
+    I2CLcdBackend() : _lcd(nullptr), _initialized(false) {}
 
     bool probe(uint8_t address) override {
         Wire.beginTransmission(address);
@@ -47,20 +44,17 @@ public:
     }
 
     bool init(uint8_t address) override {
-        if (_lcd) {
-            delete _lcd;
-        }
-        _lcd = new LiquidCrystal_I2C(address, LCD_COLS, LCD_ROWS);
-        if (!_lcd) {
-            return false;
-        }
+        // Static placement-new avoids heap allocation and non-virtual delete warnings.
+        static uint8_t lcdStorage[sizeof(LiquidCrystal_I2C)];
+        _lcd = new (lcdStorage) LiquidCrystal_I2C(address, LCD_COLS, LCD_ROWS);
         _lcd->init();
         _lcd->backlight();
+        _initialized = true;
         return true;
     }
 
     void writeLine(uint8_t row, const char* text16) override {
-        if (!_lcd || row >= LCD_ROWS || !text16) {
+        if (!_initialized || !_lcd || row >= LCD_ROWS || !text16) {
             return;
         }
         _lcd->setCursor(0, row);
@@ -69,6 +63,7 @@ public:
 
 private:
     LiquidCrystal_I2C* _lcd;
+    bool _initialized;
 };
 
 static ArduinoSerialOutput g_serialOut;
@@ -81,6 +76,9 @@ static GCodeController g_controller(g_motion, g_display, g_buzzer, g_serialOut);
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     Wire.begin();
+#if defined(WIRE_HAS_TIMEOUT)
+    Wire.setWireTimeout(3000 /* us */, true /* reset_on_timeout */);
+#endif
     g_controller.begin(millis());
 }
 

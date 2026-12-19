@@ -2,6 +2,19 @@
 #define GRBL_3STEPPER_CONFIG_H
 
 #include <stdint.h>
+#ifdef ARDUINO
+#include <Arduino.h>
+#else
+#ifndef A0
+#define A0 14
+#endif
+#ifndef A4
+#define A4 18
+#endif
+#ifndef A5
+#define A5 19
+#endif
+#endif
 
 // Firmware identification
 #define FIRMWARE_NAME "Grbl3Stepper"
