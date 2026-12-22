@@ -14,6 +14,7 @@ import { CommandHistory } from 'app/plotter/drawing/CommandHistory';
 import { importSvgString } from 'app/plotter/importers/SvgImporter';
 import { traceRasterImageData } from 'app/plotter/importers/RasterTracer';
 import { generateGCode } from 'app/plotter/gcode/GCodeGenerator';
+import { buildPenUpReturnCommands, buildResumeRepositionCommands } from 'app/plotter/gcode/ReturnToOrigin';
 import { parseGCodeForPreview, validateGCode } from 'app/plotter/gcode/GCodeParser';
 import { getPenDownGCode, getPenUpGCode, getProfileById } from 'app/plotter/profiles/ControllerProfile';
 import {
@@ -75,6 +76,7 @@ export default class PlotterStudio extends PureComponent {
     streamStatus: { total: 0, sent: 0, received: 0, state: 'idle' },
     serialLogs: [],
     lastError: null,
+    returningToOrigin: null,
   };
 
   controllerEvents = {
@@ -254,7 +256,7 @@ export default class PlotterStudio extends PureComponent {
       e.preventDefault();
       this.handleDeleteSelected();
     } else if (!mod) {
-      const map = { v: 'select', h: 'pan', l: 'line', p: 'polyline', r: 'rect', c: 'circle', f: 'freehand', t: 'text' };
+      const map = { v: 'select', h: 'pan', l: 'line', p: 'polyline', r: 'rect', c: 'circle', f: 'freehand', t: 'paragraph' };
       const nextTool = map[e.key.toLowerCase()];
       if (nextTool) {
  this.setState({ tool: nextTool });
@@ -502,24 +504,80 @@ export default class PlotterStudio extends PureComponent {
   };
 
   handlePausePlot = () => {
-    if (!this.state.isConnected) {
- return;
-}
+    if (!this.state.isConnected || this.state.returningToOrigin) {
+      return;
+    }
+    const { machinePos, doc } = this.state;
+    const pausedMPos = machinePos
+      ? { x: Number(machinePos.x), y: Number(machinePos.y), z: Number(machinePos.z) }
+      : null;
+    this.setState({ pausedMPos, returningToOrigin: 'pause', lastError: null });
     controller.command('gcode:pause');
+    const cmds = buildPenUpReturnCommands(doc.profileId);
+    controller.command('gcode', cmds.join('\n'), (err) => {
+      if (err) {
+        this.setState({
+          returningToOrigin: null,
+          lastError: `Return to origin on pause failed: ${(err && err.message) || err}`,
+        });
+        return;
+      }
+      this.setState({ returningToOrigin: null });
+    });
   };
 
   handleResumePlot = () => {
-    if (!this.state.isConnected) {
- return;
-}
+    if (!this.state.isConnected || this.state.returningToOrigin) {
+      return;
+    }
+    const { pausedMPos, doc } = this.state;
+    if (pausedMPos) {
+      this.setState({ returningToOrigin: 'resume', lastError: null });
+      const cmds = buildResumeRepositionCommands(pausedMPos, doc.profileId);
+      controller.command('gcode', cmds.join('\n'), (err) => {
+        if (err) {
+          this.setState({
+            returningToOrigin: null,
+            lastError: `Repositioning on resume failed: ${(err && err.message) || err}`,
+          });
+          return;
+        }
+        this.setState({ pausedMPos: null, returningToOrigin: null });
+        controller.command('gcode:resume');
+      });
+      return;
+    }
+    this.setState({ pausedMPos: null });
     controller.command('gcode:resume');
   };
 
   handleStopPlot = () => {
-    if (!this.state.isConnected) {
- return;
-}
+    if (!this.state.isConnected || this.state.returningToOrigin) {
+      return;
+    }
+    const { doc } = this.state;
+    this.setState({ pausedMPos: null, returningToOrigin: 'stop', lastError: null });
     controller.command('gcode:stop', { force: true });
+    const cmds = buildPenUpReturnCommands(doc.profileId);
+    setTimeout(() => {
+      if (!this.state.isConnected) {
+        this.setState({
+          returningToOrigin: null,
+          lastError: 'Return to origin interrupted: controller disconnected.',
+        });
+        return;
+      }
+      controller.command('gcode', cmds.join('\n'), (err) => {
+        if (err) {
+          this.setState({
+            returningToOrigin: null,
+            lastError: `Return to origin on stop failed: ${(err && err.message) || err}`,
+          });
+          return;
+        }
+        this.setState({ returningToOrigin: null });
+      });
+    }, 600);
   };
 
   handleUnlock = () => {
@@ -622,7 +680,7 @@ export default class PlotterStudio extends PureComponent {
       { id: 'rect', label: '□', title: 'Rectangle (R)' },
       { id: 'circle', label: '○', title: 'Circle (C)' },
       { id: 'freehand', label: '∿', title: 'Freehand (F)' },
-      { id: 'text', label: 'T', title: 'Text to Path (T)' },
+      { id: 'paragraph', label: '¶', title: 'Paragraph Handwriting (T)' },
     ];
 
     return (
@@ -713,30 +771,30 @@ export default class PlotterStudio extends PureComponent {
           <div className="gpp-topbar-group">
             <button type="button" className="gpp-btn" onClick={this.handleGenerateGCode}>Generate G-Code</button>
             <button
-              type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0 || workflowState !== 'idle' || activeState === 'Alarm'}
+              type="button" className="gpp-btn gpp-btn-primary" disabled={!isConnected || doc.objects.length === 0 || workflowState !== 'idle' || activeState === 'Alarm' || Boolean(this.state.returningToOrigin)}
               onClick={this.handleStartPlot}
             >
               Plot
             </button>
             <button
-              type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected || workflowState !== 'running'}
+              type="button" className="gpp-btn gpp-btn-warn" disabled={!isConnected || workflowState !== 'running' || Boolean(this.state.returningToOrigin)}
               onClick={this.handlePausePlot}
             >Pause
             </button>
             <button
-              type="button" className="gpp-btn" disabled={!isConnected || workflowState !== 'paused'}
+              type="button" className="gpp-btn" disabled={!isConnected || workflowState !== 'paused' || Boolean(this.state.returningToOrigin)}
               onClick={this.handleResumePlot}
             >Resume
             </button>
             <button
-              type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected || workflowState === 'idle'}
+              type="button" className="gpp-btn gpp-btn-danger" disabled={!isConnected || workflowState === 'idle' || Boolean(this.state.returningToOrigin)}
               onClick={this.handleStopPlot}
             >Stop
             </button>
 
             <div className="gpp-conn-pill" title={isConnected ? `Connected to ${selectedPort}` : 'Not connected'}>
               <span className={dotClass} />
-              <span>{connPrefix} · {activeState}</span>
+              <span>{this.state.returningToOrigin ? 'Returning to (0,0)...' : `${connPrefix} · ${activeState}`}</span>
             </div>
           </div>
         </header>

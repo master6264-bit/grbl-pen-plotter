@@ -1,3 +1,5 @@
+import { getHandwritingPreset, seededJitter } from './HandwritingFonts';
+
 /**
  * Single-Line Vector Stroke Font for Text-to-Path Conversion.
  *
@@ -96,6 +98,180 @@ export function textToPolylines(text, { x = 0, y = 0, fontSize = 12, letterSpaci
       cursorX += (glyph.w * scaleX + letterSpacing) * scale;
     }
   });
+
+  return polylines;
+}
+
+function measureWordWidth(word, scale, letterSpacing) {
+  let w = 0;
+  for (let i = 0; i < word.length; i++) {
+    const { glyph, scaleX } = getGlyph(word[i]);
+    w += (glyph.w * scaleX + letterSpacing) * scale;
+  }
+  return w;
+}
+
+/**
+ * Convert a multi-paragraph handwriting block into single-stroke polylines (mm).
+ * Supports word wrapping, alignment, indentation, margins, slant, and seeded
+ * handwriting variations (baseline, rotation, spacing).
+ */
+export function paragraphToPolylines(opts = {}) {
+  const preset = getHandwritingPreset(opts.preset || 'natural');
+  const d = preset.defaults;
+
+  const text = String(opts.text != null ? opts.text : '');
+  if (!text.trim()) {
+    return [];
+  }
+
+  const x = Number(opts.x) || 0;
+  const y = Number(opts.y) || 0;
+  const fontSize = Math.max(2, Number(opts.fontSize) || d.fontSize);
+  const letterSpacing = opts.letterSpacing != null ? Number(opts.letterSpacing) : d.letterSpacing;
+  const wordSpacing = opts.wordSpacing != null ? Number(opts.wordSpacing) : d.wordSpacing;
+  const lineHeight = Math.max(1, Number(opts.lineHeight) || d.lineHeight);
+  const paragraphSpacing = opts.paragraphSpacing != null ? Number(opts.paragraphSpacing) : d.paragraphSpacing;
+  const maxWidth = Math.max(20, Number(opts.maxWidth) || 160);
+  const leftMargin = Math.max(0, Number(opts.leftMargin) || 0);
+  const rightMargin = Math.max(0, Number(opts.rightMargin) || 0);
+  const firstLineIndent = Number(opts.firstLineIndent) || 0;
+  const align = opts.align || 'left';
+  const slantDeg = opts.slantDeg != null ? Number(opts.slantDeg) : d.slantDeg;
+  const baselineJitter = opts.baselineJitter != null ? Number(opts.baselineJitter) : d.baselineJitter;
+  const rotationJitter = opts.rotationJitter != null ? Number(opts.rotationJitter) : d.rotationJitter;
+  const spacingJitter = opts.spacingJitter != null ? Number(opts.spacingJitter) : d.spacingJitter;
+  const rotationDeg = Number(opts.rotationDeg) || 0;
+
+  const scale = fontSize / 9;
+  const spaceAdv = 5 * scale * wordSpacing;
+  const availWidth = Math.max(15, maxWidth - leftMargin - rightMargin);
+  const slantTan = Math.tan((slantDeg * Math.PI) / 180);
+
+  const paragraphs = text.split(/\r?\n/);
+  const wrappedLines = [];
+
+  paragraphs.forEach((para, pIdx) => {
+    if (para.trim() === '') {
+      wrappedLines.push({ words: [], isFirstInPara: true, isBlank: true });
+      return;
+    }
+    const words = para.trim().split(/\s+/);
+    let currentLine = [];
+    let currentW = 0;
+    let isFirst = true;
+
+    for (const word of words) {
+      const wordW = measureWordWidth(word, scale, letterSpacing);
+      const lineLimit = isFirst ? Math.max(10, availWidth - firstLineIndent) : availWidth;
+      const needed = currentLine.length === 0 ? wordW : currentW + spaceAdv + wordW;
+
+      if (currentLine.length > 0 && needed > lineLimit) {
+        wrappedLines.push({
+          words: currentLine,
+          width: currentW,
+          isFirstInPara: isFirst,
+          isBlank: false,
+        });
+        currentLine = [word];
+        currentW = wordW;
+        isFirst = false;
+      } else {
+        currentLine.push(word);
+        currentW = needed;
+      }
+    }
+
+    if (currentLine.length > 0) {
+      wrappedLines.push({
+        words: currentLine,
+        width: currentW,
+        isFirstInPara: isFirst,
+        isBlank: false,
+      });
+    }
+
+    if (pIdx < paragraphs.length - 1) {
+      wrappedLines.push({ words: [], isFirstInPara: false, isBlank: true, isParaGap: true });
+    }
+  });
+
+  const polylines = [];
+  let cursorY = y;
+  let globalCharIdx = 0;
+
+  for (const lineObj of wrappedLines) {
+    if (lineObj.isBlank) {
+      cursorY -= lineObj.isParaGap ? paragraphSpacing : fontSize * lineHeight * 0.6;
+      continue;
+    }
+
+    const indent = lineObj.isFirstInPara ? firstLineIndent : 0;
+    let startX = x + leftMargin + indent;
+    if (align === 'center') {
+      startX = x + leftMargin + Math.max(0, (availWidth - lineObj.width) / 2);
+    } else if (align === 'right') {
+      startX = x + leftMargin + Math.max(0, availWidth - lineObj.width);
+    }
+
+    let cursorX = startX;
+    for (let wIdx = 0; wIdx < lineObj.words.length; wIdx++) {
+      const word = lineObj.words[wIdx];
+      for (let cIdx = 0; cIdx < word.length; cIdx++) {
+        const ch = word[cIdx];
+        const { glyph, scaleX, scaleY } = getGlyph(ch);
+        const dyJitter = seededJitter(globalCharIdx, 1) * baselineJitter;
+        const rotJitterRad = (seededJitter(globalCharIdx, 2) * rotationJitter * Math.PI) / 180;
+        const dxJitter = seededJitter(globalCharIdx, 3) * spacingJitter * scale;
+        const cosR = Math.cos(rotJitterRad);
+        const sinR = Math.sin(rotJitterRad);
+        const cx = (glyph.w * scaleX * scale) / 2;
+        const cy = (4.5 * scaleY * scale);
+
+        for (const stroke of glyph.strokes) {
+          const pts = stroke.map(([gx, gy]) => {
+            const lx = gx * scale * scaleX + gy * scale * scaleY * slantTan;
+            const ly = gy * scale * scaleY;
+            const rx = cx + (lx - cx) * cosR - (ly - cy) * sinR;
+            const ry = cy + (lx - cx) * sinR + (ly - cy) * cosR;
+            return {
+              x: cursorX + rx + dxJitter,
+              y: cursorY + ry + dyJitter,
+            };
+          });
+          if (pts.length >= 2) {
+            polylines.push(pts);
+          }
+        }
+
+        cursorX += (glyph.w * scaleX + letterSpacing) * scale + dxJitter;
+        globalCharIdx += 1;
+      }
+
+      if (wIdx < lineObj.words.length - 1) {
+        cursorX += spaceAdv + seededJitter(globalCharIdx, 4) * spacingJitter * scale;
+        globalCharIdx += 1;
+      }
+    }
+
+    cursorY -= fontSize * lineHeight;
+  }
+
+  if (Math.abs(rotationDeg) > 0.001) {
+    const rad = (rotationDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    return polylines.map((poly) =>
+      poly.map((pt) => {
+        const dx = pt.x - x;
+        const dy = pt.y - y;
+        return {
+          x: x + dx * cosA - dy * sinA,
+          y: y + dx * sinA + dy * cosA,
+        };
+      })
+    );
+  }
 
   return polylines;
 }

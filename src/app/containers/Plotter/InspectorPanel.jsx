@@ -1,6 +1,48 @@
 import React, { PureComponent } from 'react';
+import { HANDWRITING_PRESETS, getHandwritingPreset } from 'app/plotter/drawing/HandwritingFonts';
 import { DEFAULT_CONTROLLER_PROFILES, getProfileById } from 'app/plotter/profiles/ControllerProfile';
 import { getObjectBounds } from 'app/plotter/drawing/DocumentModel';
+
+const PEN_CALIBRATION_STORAGE_KEY = 'gpp.penCalibration.v1';
+
+const DEFAULT_PEN_CALIBRATION = {
+  penUpZ: 5,
+  penDownZ: 0,
+  penFeedRate: 300,
+  zStepMm: 0.5,
+};
+
+function loadPenCalibration() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(PEN_CALIBRATION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          penUpZ: Number.isFinite(Number(parsed.penUpZ)) ? Number(parsed.penUpZ) : DEFAULT_PEN_CALIBRATION.penUpZ,
+          penDownZ: Number.isFinite(Number(parsed.penDownZ)) ? Number(parsed.penDownZ) : DEFAULT_PEN_CALIBRATION.penDownZ,
+          penFeedRate: Number.isFinite(Number(parsed.penFeedRate)) && Number(parsed.penFeedRate) > 0
+            ? Number(parsed.penFeedRate)
+            : DEFAULT_PEN_CALIBRATION.penFeedRate,
+          zStepMm: [0.1, 0.5, 1, 2].includes(Number(parsed.zStepMm)) ? Number(parsed.zStepMm) : DEFAULT_PEN_CALIBRATION.zStepMm,
+        };
+      }
+    }
+  } catch (e) {
+    // Ignore storage errors
+  }
+  return { ...DEFAULT_PEN_CALIBRATION };
+}
+
+function savePenCalibration(next) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PEN_CALIBRATION_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch (e) {
+    // Ignore storage errors
+  }
+}
 
 export default class InspectorPanel extends PureComponent {
   state = {
@@ -8,39 +50,150 @@ export default class InspectorPanel extends PureComponent {
     jogStepMm: 10,
     jogFeedRate: 600,
     mdiInput: '',
+    originStatus: null,
+    ...loadPenCalibration(),
+  };
+
+  handleSetOrigin = () => {
+    const { isConnected, isRunning, machinePos, onSendRawCommand } = this.props;
+    if (!isConnected || isRunning || !onSendRawCommand) {
+      this.setState({ originStatus: { ok: false, text: 'Controller must be connected and Idle.' } });
+      return;
+    }
+    if (!machinePos || !Number.isFinite(Number(machinePos.x)) || !Number.isFinite(Number(machinePos.y)) || !Number.isFinite(Number(machinePos.z))) {
+      this.setState({ originStatus: { ok: false, text: 'Current position data is unavailable or invalid.' } });
+      return;
+    }
+    const curX = Number(machinePos.x).toFixed(2);
+    const curY = Number(machinePos.y).toFixed(2);
+    const curZ = Number(machinePos.z).toFixed(2);
+    const confirmed = typeof window !== 'undefined'
+      ? window.confirm(`Set current position (X${curX}, Y${curY}, Z${curZ}) as X0, Y0 and pen-down (Z0)?\nExisting travel limits remain enforced.`)
+      : false;
+    if (!confirmed) {
+      return;
+    }
+    const prevClearance = Math.max(0.5, Number(this.state.penUpZ) - Number(this.state.penDownZ));
+    onSendRawCommand('G92 X0 Y0 Z0');
+    this.updatePenCalibration({
+      penDownZ: 0,
+      penUpZ: Number(prevClearance.toFixed(2)),
+    });
+    this.setState({
+      originStatus: {
+        ok: true,
+        text: `Origin set to X0, Y0, Z0 (pen-up clearance: Z${prevClearance.toFixed(2)}).`,
+      },
+    });
+  };
+
+  updatePenCalibration = (patch) => {
+    this.setState(patch, () => {
+      const { penUpZ, penDownZ, penFeedRate, zStepMm } = this.state;
+      savePenCalibration({ penUpZ, penDownZ, penFeedRate, zStepMm });
+    });
+  };
+
+  handleCalibratedPenUp = () => {
+    const { onSendRawCommand, onPenUp } = this.props;
+    const { penUpZ, penFeedRate } = this.state;
+    if (onSendRawCommand) {
+      onSendRawCommand(`G90\nG1 Z${penUpZ} F${penFeedRate}`);
+    } else if (onPenUp) {
+      onPenUp();
+    }
+  };
+
+  handleCalibratedPenDown = () => {
+    const { onSendRawCommand, onPenDown } = this.props;
+    const { penDownZ, penFeedRate } = this.state;
+    if (onSendRawCommand) {
+      onSendRawCommand(`G90\nG1 Z${penDownZ} F${penFeedRate}`);
+    } else if (onPenDown) {
+      onPenDown();
+    }
+  };
+
+  handleJogZ = (direction) => {
+    const { onSendRawCommand } = this.props;
+    const { zStepMm, penFeedRate } = this.state;
+    if (!onSendRawCommand) return;
+    const delta = direction > 0 ? zStepMm : -zStepMm;
+    onSendRawCommand(`G91\nG1 Z${delta} F${penFeedRate}\nG90`);
   };
 
   renderPropertiesTab() {
-    const { doc, selectedIds, onUpdateObject, onAlignSelected, onDuplicateSelected, onDeleteSelected } = this.props;
+    const { doc, selectedIds, onUpdateObject, onAlignSelected, onDuplicateSelected, onDeleteSelected, isConnected, isRunning, machinePos } = this.props;
     const selectedObj = selectedIds.length === 1 ? doc.objects.find((o) => o.id === selectedIds[0]) : null;
+    const originDisabled = !isConnected || isRunning || !machinePos
+      || !Number.isFinite(Number(machinePos.x))
+      || !Number.isFinite(Number(machinePos.y))
+      || !Number.isFinite(Number(machinePos.z));
+
+    const machineOriginSection = (
+      <div className="gpp-section">
+        <div className="gpp-section-title">Machine Origin</div>
+        <div className="gpp-note-box" style={{ marginBottom: '8px' }}>
+          Set the current physical position as X0, Y0 and pen-down (Z0). Existing firmware movement limits remain unchanged.
+        </div>
+        <button
+          type="button"
+          className="gpp-btn"
+          style={{ width: '100%' }}
+          disabled={originDisabled}
+          onClick={this.handleSetOrigin}
+        >
+          Set Current Position as Origin
+        </button>
+        {machinePos && (
+          <div style={{ marginTop: '6px', fontSize: '11px', opacity: 0.85 }}>
+            Current MPos: X{Number(machinePos.x).toFixed(2)} Y{Number(machinePos.y).toFixed(2)} Z{Number(machinePos.z).toFixed(2)}
+          </div>
+        )}
+        {this.state.originStatus && (
+          <div
+            style={{
+              marginTop: '6px',
+              fontSize: '11px',
+              color: this.state.originStatus.ok ? '#5eead4' : '#fca5a5',
+            }}
+          >
+            {this.state.originStatus.text}
+          </div>
+        )}
+      </div>
+    );
 
     if (selectedIds.length === 0) {
       return (
-        <div className="gpp-section">
-          <div className="gpp-section-title">Workspace</div>
-          <div className="gpp-field-grid">
-            <div className="gpp-field">
-              <label>Width (mm)</label>
-              <input
-                className="gpp-input"
-                type="number"
-                value={doc.workArea.width}
-                onChange={(e) => this.props.onUpdateWorkArea(Number(e.target.value) || 200, doc.workArea.height)}
-              />
+        <div>
+          <div className="gpp-section">
+            <div className="gpp-section-title">Workspace</div>
+            <div className="gpp-field-grid">
+              <div className="gpp-field">
+                <label>Width (mm)</label>
+                <input
+                  className="gpp-input"
+                  type="number"
+                  value={doc.workArea.width}
+                  onChange={(e) => this.props.onUpdateWorkArea(Number(e.target.value) || 200, doc.workArea.height)}
+                />
+              </div>
+              <div className="gpp-field">
+                <label>Height (mm)</label>
+                <input
+                  className="gpp-input"
+                  type="number"
+                  value={doc.workArea.height}
+                  onChange={(e) => this.props.onUpdateWorkArea(doc.workArea.width, Number(e.target.value) || 200)}
+                />
+              </div>
             </div>
-            <div className="gpp-field">
-              <label>Height (mm)</label>
-              <input
-                className="gpp-input"
-                type="number"
-                value={doc.workArea.height}
-                onChange={(e) => this.props.onUpdateWorkArea(doc.workArea.width, Number(e.target.value) || 200)}
-              />
+            <div className="gpp-note-box">
+              Select an object on the canvas to inspect geometry, transform, or alignment.
             </div>
           </div>
-          <div className="gpp-note-box">
-            Select an object on the canvas to inspect geometry, transform, or alignment.
-          </div>
+          {machineOriginSection}
         </div>
       );
     }
@@ -99,6 +252,116 @@ export default class InspectorPanel extends PureComponent {
                 />
               </div>
             </div>
+
+            {selectedObj.type === 'paragraph' && (() => {
+              const pText = selectedObj.text || '';
+              const charCount = pText.length;
+              const wordCount = pText.trim() ? pText.trim().split(/\s+/).length : 0;
+              const lineCount = pText ? pText.split(/\r?\n/).length : 0;
+              const activePreset = getHandwritingPreset(selectedObj.preset || 'natural');
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+                  <div className="gpp-field">
+                    <label>Handwriting Style Preset</label>
+                    <select
+                      className="gpp-select"
+                      value={selectedObj.preset || 'natural'}
+                      onChange={(e) => {
+                        const next = getHandwritingPreset(e.target.value);
+                        onUpdateObject(selectedObj.id, { preset: next.id, ...next.defaults });
+                      }}
+                    >
+                      {HANDWRITING_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name} ({p.styleLabel})</option>
+                      ))}
+                    </select>
+                    <div style={{ fontSize: '10.5px', opacity: 0.75, marginTop: '2px' }}>
+                      Sample: “{activePreset.sample}”
+                    </div>
+                  </div>
+                  <div className="gpp-field">
+                    <label>Paragraph Text ({charCount} chars · {wordCount} words · {lineCount} lines)</label>
+                    <textarea
+                      className="gpp-input"
+                      rows={4}
+                      style={{ resize: 'vertical', fontFamily: 'inherit', minHeight: '64px' }}
+                      value={pText}
+                      onChange={(e) => onUpdateObject(selectedObj.id, { text: e.target.value })}
+                    />
+                  </div>
+                  <div className="gpp-field-grid">
+                    <div className="gpp-field">
+                      <label>Font Size (mm)</label>
+                      <input
+                        className="gpp-input" type="number" min="2" step="0.5"
+                        value={selectedObj.fontSize != null ? selectedObj.fontSize : 10}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { fontSize: Math.max(2, parseFloat(e.target.value) || 10) })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>Alignment</label>
+                      <select
+                        className="gpp-select"
+                        value={selectedObj.align || 'left'}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { align: e.target.value })}
+                      >
+                        <option value="left">Left</option>
+                        <option value="center">Center</option>
+                        <option value="right">Right</option>
+                      </select>
+                    </div>
+                    <div className="gpp-field">
+                      <label>Max Width (mm)</label>
+                      <input
+                        className="gpp-input" type="number" min="20" step="5"
+                        value={selectedObj.maxWidth != null ? selectedObj.maxWidth : 160}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { maxWidth: Math.max(20, parseFloat(e.target.value) || 160) })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>Line Spacing</label>
+                      <input
+                        className="gpp-input" type="number" min="1" max="3" step="0.05"
+                        value={selectedObj.lineHeight != null ? selectedObj.lineHeight : 1.5}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { lineHeight: Math.max(1, parseFloat(e.target.value) || 1.5) })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>Letter Spacing</label>
+                      <input
+                        className="gpp-input" type="number" min="0" max="5" step="0.1"
+                        value={selectedObj.letterSpacing != null ? selectedObj.letterSpacing : 1.4}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { letterSpacing: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>Baseline Jitter</label>
+                      <input
+                        className="gpp-input" type="number" min="0" max="2" step="0.05"
+                        value={selectedObj.baselineJitter != null ? selectedObj.baselineJitter : 0.35}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { baselineJitter: Math.max(0, parseFloat(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>Rotation (°)</label>
+                      <input
+                        className="gpp-input" type="number" step="1"
+                        value={selectedObj.rotationDeg != null ? selectedObj.rotationDeg : 0}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { rotationDeg: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div className="gpp-field">
+                      <label>First-Line Indent</label>
+                      <input
+                        className="gpp-input" type="number" min="0" step="1"
+                        value={selectedObj.firstLineIndent != null ? selectedObj.firstLineIndent : 0}
+                        onChange={(e) => onUpdateObject(selectedObj.id, { firstLineIndent: Math.max(0, parseFloat(e.target.value) || 0) })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {selectedObj.type === 'text' && (
               <div className="gpp-field-grid">
@@ -302,9 +565,59 @@ export default class InspectorPanel extends PureComponent {
 
         <div className="gpp-section">
           <div className="gpp-section-title">Pen Mechanism</div>
+          <div className="gpp-field-grid" style={{ marginBottom: '6px' }}>
+            <div className="gpp-field">
+              <label>Pen Up Z (mm)</label>
+              <input
+                className="gpp-input"
+                type="number"
+                step="0.1"
+                value={this.state.penUpZ}
+                onChange={(e) => this.updatePenCalibration({ penUpZ: Number(e.target.value) })}
+              />
+            </div>
+            <div className="gpp-field">
+              <label>Pen Down Z (mm)</label>
+              <input
+                className="gpp-input"
+                type="number"
+                step="0.1"
+                value={this.state.penDownZ}
+                onChange={(e) => this.updatePenCalibration({ penDownZ: Number(e.target.value) })}
+              />
+            </div>
+            <div className="gpp-field">
+              <label>Z Feed (mm/min)</label>
+              <input
+                className="gpp-input"
+                type="number"
+                min="10"
+                step="10"
+                value={this.state.penFeedRate}
+                onChange={(e) => this.updatePenCalibration({ penFeedRate: Math.max(10, Number(e.target.value) || 300) })}
+              />
+            </div>
+            <div className="gpp-field">
+              <label>Z Step (mm)</label>
+              <select
+                className="gpp-input"
+                value={this.state.zStepMm}
+                onChange={(e) => this.updatePenCalibration({ zStepMm: Number(e.target.value) })}
+              >
+                <option value={0.1}>0.1</option>
+                <option value={0.5}>0.5</option>
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+              </select>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', marginBottom: '6px' }}>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={() => this.handleJogZ(1)}>Z+ ({this.state.zStepMm}mm)</button>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={() => this.handleJogZ(-1)}>Z− ({this.state.zStepMm}mm)</button>
+          </div>
           <div style={{ display: 'flex', gap: '6px' }}>
-            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={onPenUp}>Pen Up ({profile.penUpCommand})</button>
-            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={onPenDown}>Pen Down ({profile.penDownCommand})</button>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={this.handleCalibratedPenUp}>Pen Up (Z{this.state.penUpZ})</button>
+            <button type="button" className="gpp-btn" style={{ flex: 1 }} disabled={motionDisabled} onClick={this.handleCalibratedPenDown}>Pen Down (Z{this.state.penDownZ})</button>
           </div>
         </div>
 

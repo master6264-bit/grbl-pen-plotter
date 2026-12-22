@@ -144,15 +144,30 @@ export default class DrawingCanvas extends PureComponent {
       return;
     }
 
-    if (tool === 'text') {
+    if (tool === 'paragraph' || tool === 'text') {
       onAddObject({
-        id: generateObjectId('text'),
-        type: 'text',
-        name: 'Text',
-        text: 'PLOTTER',
+        id: generateObjectId('para'),
+        type: 'paragraph',
+        name: 'Paragraph',
+        text: 'Dear Sir,\n\nI am pleased to present our robotics project.',
+        preset: 'natural',
         x: Math.round(mm.x * 10) / 10,
         y: Math.round(mm.y * 10) / 10,
-        fontSize: 14,
+        fontSize: 10,
+        letterSpacing: 1.4,
+        wordSpacing: 1.2,
+        lineHeight: 1.5,
+        paragraphSpacing: 6,
+        maxWidth: 160,
+        leftMargin: 0,
+        rightMargin: 0,
+        firstLineIndent: 0,
+        align: 'left',
+        slantDeg: 6,
+        baselineJitter: 0.35,
+        rotationJitter: 2.5,
+        spacingJitter: 0.12,
+        rotationDeg: 0,
       });
       return;
     }

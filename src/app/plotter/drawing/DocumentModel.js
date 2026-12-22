@@ -10,7 +10,7 @@ import {
   computeBounds,
   transformPolylines,
 } from './Geometry';
-import { textToPolylines } from './TextToPath';
+import { paragraphToPolylines, textToPolylines } from './TextToPath';
 
 let nextIdCounter = 1;
 export function generateObjectId(prefix = 'obj') {
@@ -92,6 +92,10 @@ export function objectToPolylines(obj) {
         y: obj.y || 0,
         fontSize: obj.fontSize || 12,
       });
+      break;
+    }
+    case 'paragraph': {
+      basePolylines = paragraphToPolylines(obj);
       break;
     }
     case 'group':
