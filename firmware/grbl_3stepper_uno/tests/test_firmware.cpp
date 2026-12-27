@@ -90,12 +90,12 @@ int main() {
     // 1. Verify pin assignments match user specification
     {
         MotionController m;
-        CHECK(m.motorX().pin(0) == 2 && m.motorX().pin(1) == 3 && m.motorX().pin(2) == 4 && m.motorX().pin(3) == 5,
-              "X motor pins must be D2,D3,D4,D5");
-        CHECK(m.motorY().pin(0) == 6 && m.motorY().pin(1) == 7 && m.motorY().pin(2) == 8 && m.motorY().pin(3) == 9,
-              "Y motor pins must be D6,D7,D8,D9");
-        CHECK(m.motorZ().pin(0) == 10 && m.motorZ().pin(1) == 11 && m.motorZ().pin(2) == 12 && m.motorZ().pin(3) == 13,
-              "Z motor pins must be D10,D11,D12,D13");
+        CHECK(m.motorX().pin(0) == 5 && m.motorX().pin(1) == 4 && m.motorX().pin(2) == 3 && m.motorX().pin(3) == 2,
+              "X motor pins must be D5,D4,D3,D2");
+        CHECK(m.motorY().pin(0) == 9 && m.motorY().pin(1) == 8 && m.motorY().pin(2) == 7 && m.motorY().pin(3) == 6,
+              "Y motor pins must be D9,D8,D7,D6");
+        CHECK(m.motorZ().pin(0) == 13 && m.motorZ().pin(1) == 12 && m.motorZ().pin(2) == 11 && m.motorZ().pin(3) == 10,
+              "Z motor pins must be D13,D12,D11,D10");
         CHECK(LCD_I2C_PRIMARY_ADDR == 0x27 && LCD_I2C_SECONDARY_ADDR == 0x3F,
               "LCD I2C candidate addresses must be 0x27 and 0x3F");
         CHECK(MOTORS_POWERED_ENABLED == 0,

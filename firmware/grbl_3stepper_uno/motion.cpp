@@ -40,8 +40,8 @@ static const uint8_t HALF_STEP_SEQ[8] = {
     0b1001
 };
 
-UnipolarStepper::UnipolarStepper(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4)
-    : _phase(0), _coilMask(0), _energized(false) {
+UnipolarStepper::UnipolarStepper(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4, bool invert)
+    : _phase(0), _coilMask(0), _energized(false), _invert(invert) {
     _pins[0] = in1;
     _pins[1] = in2;
     _pins[2] = in3;
@@ -74,9 +74,10 @@ void UnipolarStepper::writePhase(uint8_t mask) {
 }
 
 void UnipolarStepper::stepDirection(int8_t dir) {
-    if (dir > 0) {
+    int8_t effectiveDir = _invert ? (int8_t)(-dir) : dir;
+    if (effectiveDir > 0) {
         _phase = (uint8_t)((_phase + 1) & 0x07);
-    } else if (dir < 0) {
+    } else if (effectiveDir < 0) {
         _phase = (uint8_t)((_phase + 7) & 0x07);
     }
     writePhase(HALF_STEP_SEQ[_phase]);
@@ -87,9 +88,9 @@ void UnipolarStepper::release() {
 }
 
 MotionController::MotionController()
-    : _motorX(X_IN1_PIN, X_IN2_PIN, X_IN3_PIN, X_IN4_PIN),
-      _motorY(Y_IN1_PIN, Y_IN2_PIN, Y_IN3_PIN, Y_IN4_PIN),
-      _motorZ(Z_IN1_PIN, Z_IN2_PIN, Z_IN3_PIN, Z_IN4_PIN),
+    : _motorX(X_IN1_PIN, X_IN2_PIN, X_IN3_PIN, X_IN4_PIN, false),
+      _motorY(Y_IN1_PIN, Y_IN2_PIN, Y_IN3_PIN, Y_IN4_PIN, true),
+      _motorZ(Z_IN1_PIN, Z_IN2_PIN, Z_IN3_PIN, Z_IN4_PIN, false),
       _queueHead(0),
       _queueTail(0),
       _queueCount(0),
@@ -103,6 +104,7 @@ MotionController::MotionController()
       _completedBlocks(0) {
     for (uint8_t i = 0; i < 3; ++i) {
         _posSteps[i] = 0;
+        _workOffsetMm[i] = 0.0f;
         _activeStart[i] = 0;
         _activeTarget[i] = 0;
         _activeDelta[i] = 0;
@@ -162,6 +164,9 @@ bool MotionController::enqueueMove(float xMm, float yMm, float zMm, float feedRa
 
     _queueTail = (uint8_t)((_queueTail + 1) % MOTION_QUEUE_SIZE);
     ++_queueCount;
+    _plannedTargetSteps[0] = b.targetSteps[0];
+    _plannedTargetSteps[1] = b.targetSteps[1];
+    _plannedTargetSteps[2] = b.targetSteps[2];
     return true;
 }
 
@@ -209,7 +214,8 @@ bool MotionController::loadNextBlock(uint32_t nowUs) {
     if (rateMmMin < 1.0f) rateMmMin = 1.0f;
     float durationSec = (maxDistMm / rateMmMin) * 60.0f;
     float intervalUs = (durationSec * 1000000.0f) / (float)_activeTotalSteps;
-    if (intervalUs < 500.0f) intervalUs = 500.0f;
+    // 28BYJ-48 5V stepper safe ceiling without ramp: ~400 half-steps/sec (2500 us/step).
+    if (intervalUs < 2500.0f) intervalUs = 2500.0f;
     if (intervalUs > 100000.0f) intervalUs = 100000.0f;
     _stepIntervalUs = (uint32_t)intervalUs;
     _lastStepUs = nowUs;
@@ -273,6 +279,9 @@ void MotionController::emergencyStop() {
     _queueHead = 0;
     _queueTail = 0;
     _queueCount = 0;
+    _plannedTargetSteps[0] = _posSteps[0];
+    _plannedTargetSteps[1] = _posSteps[1];
+    _plannedTargetSteps[2] = _posSteps[2];
     releaseAllMotors();
 }
 
@@ -286,12 +295,33 @@ void MotionController::setPositionMm(float xMm, float yMm, float zMm) {
     _posSteps[0] = (int32_t)lroundf(xMm * _settings.stepsPerMm[0]);
     _posSteps[1] = (int32_t)lroundf(yMm * _settings.stepsPerMm[1]);
     _posSteps[2] = (int32_t)lroundf(zMm * _settings.stepsPerMm[2]);
+    _plannedTargetSteps[0] = _posSteps[0];
+    _plannedTargetSteps[1] = _posSteps[1];
+    _plannedTargetSteps[2] = _posSteps[2];
+}
+
+void MotionController::setWorkOffsetMm(float xMm, float yMm, float zMm) {
+    _workOffsetMm[0] = xMm;
+    _workOffsetMm[1] = yMm;
+    _workOffsetMm[2] = zMm;
+}
+
+void MotionController::getWorkOffsetMm(float& xMm, float& yMm, float& zMm) const {
+    xMm = _workOffsetMm[0];
+    yMm = _workOffsetMm[1];
+    zMm = _workOffsetMm[2];
 }
 
 void MotionController::getPositionMm(float& xMm, float& yMm, float& zMm) const {
     xMm = (float)_posSteps[0] / _settings.stepsPerMm[0];
     yMm = (float)_posSteps[1] / _settings.stepsPerMm[1];
     zMm = (float)_posSteps[2] / _settings.stepsPerMm[2];
+}
+
+void MotionController::getPlannedPositionMm(float& xMm, float& yMm, float& zMm) const {
+    xMm = (float)_plannedTargetSteps[0] / _settings.stepsPerMm[0];
+    yMm = (float)_plannedTargetSteps[1] / _settings.stepsPerMm[1];
+    zMm = (float)_plannedTargetSteps[2] / _settings.stepsPerMm[2];
 }
 
 void MotionController::getPositionSteps(int32_t& x, int32_t& y, int32_t& z) const {

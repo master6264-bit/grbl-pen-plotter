@@ -26,24 +26,24 @@
 // Preserves exact user-specified motor signal wiring.
 // ---------------------------------------------------------------------------
 
-// X-axis 28BYJ-48 via ULN2003 (horizontal)
-#define X_IN1_PIN 2
-#define X_IN2_PIN 3
-#define X_IN3_PIN 4
-#define X_IN4_PIN 5
+// X-axis 28BYJ-48 via ULN2003 (horizontal / Bracket-Rail)
+#define X_IN1_PIN 5
+#define X_IN2_PIN 4
+#define X_IN3_PIN 3
+#define X_IN4_PIN 2
 
-// Y-axis 28BYJ-48 via ULN2003 (vertical)
-#define Y_IN1_PIN 6
-#define Y_IN2_PIN 7
-#define Y_IN3_PIN 8
-#define Y_IN4_PIN 9
+// Y-axis 28BYJ-48 via ULN2003 (vertical / Pen Movement)
+#define Y_IN1_PIN 9
+#define Y_IN2_PIN 8
+#define Y_IN3_PIN 7
+#define Y_IN4_PIN 6
 
 // Z-axis 28BYJ-48 via ULN2003 (pen lift/lower — NO servo)
 // Note: D13 has onboard buffered LED circuitry on Uno R3; see docs/HARDWARE_ARCHITECTURE.md
-#define Z_IN1_PIN 10
-#define Z_IN2_PIN 11
-#define Z_IN3_PIN 12
-#define Z_IN4_PIN 13
+#define Z_IN1_PIN 13
+#define Z_IN2_PIN 12
+#define Z_IN3_PIN 11
+#define Z_IN4_PIN 10
 
 // 16x2 I2C LCD (hardware TWI)
 #define LCD_SDA_PIN A4
@@ -55,7 +55,7 @@
 // Set LCD_I2C_ENABLED to 1 ONLY after a 16x2 I2C LCD with pull-ups is wired to A4/A5.
 // When 0, Wire.endTransmission() is skipped at startup so floating SDA/SCL cannot hang boot.
 #ifndef LCD_I2C_ENABLED
-#define LCD_I2C_ENABLED 0
+#define LCD_I2C_ENABLED 1
 #endif
 #define LCD_I2C_AUTO_DETECT 1
 #define LCD_I2C_PRIMARY_ADDR 0x27
@@ -66,7 +66,7 @@
 #define BUZZER_PIN A0
 #define BUZZER_ENABLED_DEFAULT 1
 // 1 = active 5V buzzer (HIGH/LOW), 0 = passive piezo (tone() via Timer2)
-#define BUZZER_MODE_ACTIVE 1
+#define BUZZER_MODE_ACTIVE 0
 #define BUZZER_TONE_HZ 2200
 
 // ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@
 // Motor safety lock: set to 0 for dry-run / simulation builds when no external
 // 5V motor power supply is connected. Set to 1 ONLY after external 5V PSU is verified.
 #ifndef MOTORS_POWERED_ENABLED
-#define MOTORS_POWERED_ENABLED 0
+#define MOTORS_POWERED_ENABLED 1
 #endif
 
 #endif // GRBL_3STEPPER_CONFIG_H

@@ -101,6 +101,12 @@ void loop() {
     uint32_t nowUs = micros();
 
     while (Serial.available() > 0) {
+        if (g_controller.isWaitingForQueue()) {
+            int next = Serial.peek();
+            if (next != '?' && next != '!' && next != '~' && next != 0x18) {
+                break;
+            }
+        }
         char c = (char)Serial.read();
         g_controller.handleChar(c, nowMs);
     }

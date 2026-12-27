@@ -30,6 +30,7 @@ public:
     bool isAbsoluteMode() const { return _absoluteMode; }
     float activeFeedRate() const { return _feedRateMmMin; }
     bool isConnected() const { return _connected; }
+    bool isWaitingForQueue() const { return _pendingOk; }
     void setConnected(bool connected);
 
 private:
@@ -54,6 +55,8 @@ private:
     char _lineBuf[SERIAL_LINE_BUF_SIZE];
     uint8_t _lineLen;
     bool _lineOverflow;
+    bool _pendingOk;
+    bool _programEndPending;
 };
 
 #endif // GRBL_3STEPPER_GCODE_CONTROLLER_H

@@ -228,6 +228,8 @@ export function paragraphToPolylines(opts = {}) {
         const cx = (glyph.w * scaleX * scale) / 2;
         const cy = (4.5 * scaleY * scale);
 
+        const curX = cursorX;
+        const curY = cursorY;
         for (const stroke of glyph.strokes) {
           const pts = stroke.map(([gx, gy]) => {
             const lx = gx * scale * scaleX + gy * scale * scaleY * slantTan;
@@ -235,8 +237,8 @@ export function paragraphToPolylines(opts = {}) {
             const rx = cx + (lx - cx) * cosR - (ly - cy) * sinR;
             const ry = cy + (lx - cx) * sinR + (ly - cy) * cosR;
             return {
-              x: cursorX + rx + dxJitter,
-              y: cursorY + ry + dyJitter,
+              x: curX + rx + dxJitter,
+              y: curY + ry + dyJitter,
             };
           });
           if (pts.length >= 2) {
@@ -261,16 +263,14 @@ export function paragraphToPolylines(opts = {}) {
     const rad = (rotationDeg * Math.PI) / 180;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
-    return polylines.map((poly) =>
-      poly.map((pt) => {
-        const dx = pt.x - x;
-        const dy = pt.y - y;
-        return {
-          x: x + dx * cosA - dy * sinA,
-          y: y + dx * sinA + dy * cosA,
-        };
-      })
-    );
+    return polylines.map((poly) => poly.map((pt) => {
+      const dx = pt.x - x;
+      const dy = pt.y - y;
+      return {
+        x: x + dx * cosA - dy * sinA,
+        y: y + dx * sinA + dy * cosA,
+      };
+    }));
   }
 
   return polylines;

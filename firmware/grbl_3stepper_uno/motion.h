@@ -32,7 +32,7 @@ enum ControllerState : uint8_t {
 
 class UnipolarStepper {
 public:
-    UnipolarStepper(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4);
+    UnipolarStepper(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4, bool invert = false);
 
     void begin();
     void stepDirection(int8_t dir);
@@ -49,6 +49,7 @@ private:
     uint8_t _phase;
     uint8_t _coilMask;
     bool _energized;
+    bool _invert;
 };
 
 class MotionController {
@@ -70,8 +71,11 @@ public:
     void emergencyStop();
     void releaseAllMotors();
     void setPositionMm(float xMm, float yMm, float zMm);
+    void setWorkOffsetMm(float xMm, float yMm, float zMm);
+    void getWorkOffsetMm(float& xMm, float& yMm, float& zMm) const;
 
     void getPositionMm(float& xMm, float& yMm, float& zMm) const;
+    void getPlannedPositionMm(float& xMm, float& yMm, float& zMm) const;
     void getPositionSteps(int32_t& x, int32_t& y, int32_t& z) const;
     uint32_t completedBlocks() const { return _completedBlocks; }
     void resetCompletedBlocks() { _completedBlocks = 0; }
@@ -101,6 +105,8 @@ private:
     uint8_t _queueCount;
 
     int32_t _posSteps[3];
+    int32_t _plannedTargetSteps[3];
+    float _workOffsetMm[3];
     int32_t _activeStart[3];
     int32_t _activeTarget[3];
     int32_t _activeDelta[3];
